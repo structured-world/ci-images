@@ -11,8 +11,9 @@ installing them.
 Both have:
 
 - stable Rust with Clippy, rustfmt and the LLVM tools. It builds for glibc, and
-  with `--target x86_64-unknown-linux-musl` static binaries; there are also the
-  targets `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`;
+  with `--target x86_64-unknown-linux-musl`, or `aarch64-unknown-linux-musl` on
+  arm64, static binaries; there are also the targets `thumbv7em-none-eabihf`
+  and `wasm32-unknown-unknown`;
 - cargo-nextest, cargo-deny, cargo-llvm-cov, cargo-chef, cargo-hack,
   cargo-audit, cargo-cyclonedx and cargo-about;
 - wasm-tools, and Binaryen with wasm-opt;
@@ -30,7 +31,8 @@ Rust and these tools are in `/opt/rust`, in one layer that is the same in every
 image: a runner that uses several of them downloads it once per Rust
 release.
 
-The images are for `linux/amd64`.
+Every tag is for `linux/amd64` and `linux/arm64`: a host gets the image of its own
+architecture, a Mac with Apple silicon among them.
 
 ## Use
 

@@ -19,7 +19,8 @@ if [[ -n "$toolchain" ]]; then
 fi
 repository="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-structured-world/ci-images}"
 
-docker build --tag candidate "${options[@]}" \
+# A provenance record would become one more entry beside the architectures.
+docker build --tag candidate --provenance=false "${options[@]}" \
     --label "world.structured.ci-images.inputs=$(field .inputs)" \
     --label "world.structured.ci-images.toolchain=$(field .toolchain)" \
     --label "org.opencontainers.image.source=$repository" \

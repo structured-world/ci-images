@@ -23,7 +23,7 @@ RUN curl --proto '=https' -fsSL https://sh.rustup.rs -o /tmp/rustup-init.sh; \
     sh /tmp/rustup-init.sh -y --no-modify-path --profile minimal \
         --default-toolchain stable \
         --component clippy,rustfmt,llvm-tools \
-        --target x86_64-unknown-linux-musl,thumbv7em-none-eabihf,wasm32-unknown-unknown; \
+        --target "$(uname -m)-unknown-linux-musl,thumbv7em-none-eabihf,wasm32-unknown-unknown"; \
     [[ "$(rustc --version)" == "rustc ${RUST_VERSION} "* ]]; \
     mkdir -p "$CARGO_HOME/registry"
 
@@ -40,34 +40,37 @@ ARG WASM_TOOLS_VERSION
 ARG PROTOC_VERSION
 ARG BUF_VERSION
 RUN mkdir -p /opt/rust/bin; \
+    machine=$(uname -m); \
+    gnu="$machine-unknown-linux-gnu"; \
+    musl="$machine-unknown-linux-musl"; \
     fetch() { curl --proto '=https' -fsSL "https://github.com/$1"; }; \
-    fetch "nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/cargo-nextest-${NEXTEST_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+    fetch "nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/cargo-nextest-${NEXTEST_VERSION}-$gnu.tar.gz" \
         | tar -xz -C /opt/rust/bin --no-same-owner cargo-nextest; \
-    fetch "EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/cargo-deny-${DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+    fetch "EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/cargo-deny-${DENY_VERSION}-$musl.tar.gz" \
         | tar -xz -C /opt/rust/bin --no-same-owner --strip-components=1 \
-            "cargo-deny-${DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny"; \
-    fetch "taiki-e/cargo-llvm-cov/releases/download/v${LLVM_COV_VERSION}/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" \
+            "cargo-deny-${DENY_VERSION}-$musl/cargo-deny"; \
+    fetch "taiki-e/cargo-llvm-cov/releases/download/v${LLVM_COV_VERSION}/cargo-llvm-cov-$gnu.tar.gz" \
         | tar -xz -C /opt/rust/bin --no-same-owner cargo-llvm-cov; \
-    fetch "LukeMathWalker/cargo-chef/releases/download/v${CHEF_VERSION}/cargo-chef-x86_64-unknown-linux-musl.tar.xz" \
+    fetch "LukeMathWalker/cargo-chef/releases/download/v${CHEF_VERSION}/cargo-chef-$musl.tar.xz" \
         | tar -xJ -C /opt/rust/bin --no-same-owner --strip-components=1 \
-            cargo-chef-x86_64-unknown-linux-musl/cargo-chef; \
-    fetch "taiki-e/cargo-hack/releases/download/v${HACK_VERSION}/cargo-hack-x86_64-unknown-linux-musl.tar.gz" \
+            "cargo-chef-$musl/cargo-chef"; \
+    fetch "taiki-e/cargo-hack/releases/download/v${HACK_VERSION}/cargo-hack-$musl.tar.gz" \
         | tar -xz -C /opt/rust/bin --no-same-owner cargo-hack; \
-    fetch "rustsec/rustsec/releases/download/cargo-audit%2Fv${AUDIT_VERSION}/cargo-audit-x86_64-unknown-linux-gnu-v${AUDIT_VERSION}.tgz" \
+    fetch "rustsec/rustsec/releases/download/cargo-audit%2Fv${AUDIT_VERSION}/cargo-audit-$gnu-v${AUDIT_VERSION}.tgz" \
         | tar -xz -C /opt/rust/bin --no-same-owner --strip-components=1 \
-            "cargo-audit-x86_64-unknown-linux-gnu-v${AUDIT_VERSION}/cargo-audit"; \
-    fetch "CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-${CYCLONEDX_VERSION}/cargo-cyclonedx-x86_64-unknown-linux-musl.tar.xz" \
+            "cargo-audit-$gnu-v${AUDIT_VERSION}/cargo-audit"; \
+    fetch "CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-${CYCLONEDX_VERSION}/cargo-cyclonedx-$gnu.tar.xz" \
         | tar -xJ -C /opt/rust/bin --no-same-owner --strip-components=1 \
-            cargo-cyclonedx-x86_64-unknown-linux-musl/cargo-cyclonedx; \
-    fetch "EmbarkStudios/cargo-about/releases/download/${ABOUT_VERSION}/cargo-about-${ABOUT_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+            "cargo-cyclonedx-$gnu/cargo-cyclonedx"; \
+    fetch "EmbarkStudios/cargo-about/releases/download/${ABOUT_VERSION}/cargo-about-${ABOUT_VERSION}-$musl.tar.gz" \
         | tar -xz -C /opt/rust/bin --no-same-owner --strip-components=1 \
-            "cargo-about-${ABOUT_VERSION}-x86_64-unknown-linux-musl/cargo-about"; \
-    fetch "bytecodealliance/wasm-tools/releases/download/v${WASM_TOOLS_VERSION}/wasm-tools-${WASM_TOOLS_VERSION}-x86_64-linux.tar.gz" \
+            "cargo-about-${ABOUT_VERSION}-$musl/cargo-about"; \
+    fetch "bytecodealliance/wasm-tools/releases/download/v${WASM_TOOLS_VERSION}/wasm-tools-${WASM_TOOLS_VERSION}-$machine-linux.tar.gz" \
         | tar -xz -C /opt/rust/bin --no-same-owner --strip-components=1 \
-            "wasm-tools-${WASM_TOOLS_VERSION}-x86_64-linux/wasm-tools"; \
-    fetch "protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip" >/tmp/protoc.zip; \
+            "wasm-tools-${WASM_TOOLS_VERSION}-$machine-linux/wasm-tools"; \
+    fetch "protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-${machine/aarch64/aarch_64}.zip" >/tmp/protoc.zip; \
     unzip -q /tmp/protoc.zip 'bin/*' 'include/*' -d /opt/rust; \
-    fetch "bufbuild/buf/releases/download/v${BUF_VERSION}/buf-Linux-x86_64" >/opt/rust/bin/buf; \
+    fetch "bufbuild/buf/releases/download/v${BUF_VERSION}/buf-Linux-$machine" >/opt/rust/bin/buf; \
     chmod 755 /opt/rust/bin/buf /opt/rust/bin/protoc; \
     chmod -R a+rwX /opt/rust/rustup /opt/rust/cargo; \
     chmod -R a+rX /opt/rust/bin /opt/rust/include
@@ -80,13 +83,12 @@ COPY --chmod=755 <<'SH' /opt/rust/bin/mold-cc
 #!/bin/sh
 exec cc "$@" -fuse-ld=mold
 SH
-COPY --chmod=644 <<'TOML' /opt/rust/cargo/config.toml
-[target.x86_64-unknown-linux-gnu]
-linker = "/opt/rust/bin/mold-cc"
-
-[target.x86_64-unknown-linux-musl]
-linker = "/opt/rust/bin/mold-cc"
-TOML
+# Only the targets of the image's own architecture have it: another one needs a
+# compiler of its own.
+RUN for libc in gnu musl; do \
+        printf '[target.%s-unknown-linux-%s]\nlinker = "/opt/rust/bin/mold-cc"\n' "$(uname -m)" "$libc"; \
+    done >/opt/rust/cargo/config.toml; \
+    chmod 644 /opt/rust/cargo/config.toml
 
 FROM ${TOOLCHAIN} AS toolchain
 

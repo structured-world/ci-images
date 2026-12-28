@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { latestPatches, newestRelease, rustVersion } from './plan.ts';
+import { commonLabels, latestPatches, newestRelease, rustVersion } from './plan.ts';
+
+// A tag that serves one architecture, or two that were built from different
+// inputs, must not pass for an image that is up to date.
+test('takes only the labels that the images of both architectures share', () => {
+  const image = (Labels: Record<string, string>) => ({ config: { Labels } });
+  const both = {
+    'linux/amd64': image({ inputs: 'a', toolchain: 't', built: '1' }),
+    'linux/arm64': image({ inputs: 'a', toolchain: 't', built: '2' }),
+  };
+  assert.deepEqual(commonLabels(both), { inputs: 'a', toolchain: 't' });
+  assert.deepEqual(commonLabels({ 'linux/amd64': both['linux/amd64'] }), {});
+  assert.deepEqual(commonLabels(image({ inputs: 'a' })), {});
+  assert.deepEqual(commonLabels({ ...both, 'linux/arm64': { config: {} } }), {});
+});
 
 // The latest release of a repository with several packages may be of another
 // one, and an old line may get a patch after a newer release.
