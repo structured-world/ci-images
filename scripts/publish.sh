@@ -7,7 +7,9 @@ set -euo pipefail
 image="${1:?an image of the plan}"
 
 docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
-jq -r '"\(.name):\(.tags[])"' <<<"$image" | while read -r reference; do
+# The first tag goes last: the plan reads it to see that nothing is left to
+# publish.
+jq -r '.name as $name | .tags | reverse[] | "\($name):\(.)"' <<<"$image" | while read -r reference; do
     docker tag candidate "$reference"
     docker push "$reference"
 done
