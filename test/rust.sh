@@ -62,6 +62,15 @@ echo 'int main(void) { return 0; }' >main.c
 cc -fuse-ld=mold main.c -o main
 ./main
 
+# Cargo links with mold without being told to; a linker leaves its name in the
+# binary.
+cargo new --bin --vcs none linked
+for target in x86_64-unknown-linux-gnu x86_64-unknown-linux-musl; do
+    cargo build --manifest-path linked/Cargo.toml --target "$target" --target-dir linked/target
+    "linked/target/$target/debug/linked"
+    readelf --string-dump=.comment "linked/target/$target/debug/linked" | grep -i mold
+done
+
 # A static Rust binary with C code in it, compiled as the build scripts of
 # crates do it.
 echo 'int answer(void) { return 42; }' >answer.c

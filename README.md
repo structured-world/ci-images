@@ -16,7 +16,8 @@ Both have:
 - cargo-nextest, cargo-deny, cargo-llvm-cov and cargo-chef;
 - the newest [release-plz of our fork](#release-plz);
 - protoc with the well-known types, and buf;
-- gcc, g++, musl-gcc, cmake, make, mold, pkgconf, git, jq, rsync and zstd.
+- mold, which Cargo links with for glibc and musl; nothing has to be set up;
+- gcc, g++, musl-gcc, cmake, make, pkgconf, git, jq, rsync and zstd.
 
 Rust and these tools are in `/opt/rust`, in one layer that is the same in every
 image: a runner that uses several of them downloads it once per Rust

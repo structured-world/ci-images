@@ -53,6 +53,22 @@ RUN mkdir -p /opt/rust/bin; \
     chmod -R a+rwX /opt/rust/rustup /opt/rust/cargo; \
     chmod -R a+rX /opt/rust/bin /opt/rust/include
 
+# Cargo links with mold. Of several -fuse-ld options the compiler takes the
+# last, and rustc passes one for its own linker. This is a linker and not
+# rustflags, because those would switch off the `build.rustflags` of a project;
+# a linker that the project names itself still wins.
+COPY --chmod=755 <<'SH' /opt/rust/bin/mold-cc
+#!/bin/sh
+exec cc "$@" -fuse-ld=mold
+SH
+COPY --chmod=644 <<'TOML' /opt/rust/cargo/config.toml
+[target.x86_64-unknown-linux-gnu]
+linker = "/opt/rust/bin/mold-cc"
+
+[target.x86_64-unknown-linux-musl]
+linker = "/opt/rust/bin/mold-cc"
+TOML
+
 FROM ${TOOLCHAIN} AS toolchain
 
 # COPY makes the directories above its destination anew, with the time of the
