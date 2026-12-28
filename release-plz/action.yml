@@ -4,13 +4,17 @@ inputs:
   revision:
     description: The newest build, or a full commit of the fork, or the digest of its image (sha256:...)
     default: latest
+  libc:
+    description: musl for a static binary, or gnu for one that uses the glibc of the host
+    default: musl
 runs:
   using: composite
   steps:
     - shell: bash
       env:
         REVISION: ${{ inputs.revision }}
+        LIBC: ${{ inputs.libc }}
         SCRIPT: ${{ github.action_path }}/install.sh
       run: |
-        "$SCRIPT" "$REVISION" "$RUNNER_TEMP/release-plz"
+        "$SCRIPT" "$REVISION" "$RUNNER_TEMP/release-plz" "$LIBC"
         echo "$RUNNER_TEMP/release-plz" >>"$GITHUB_PATH"

@@ -2,14 +2,21 @@
 # Installs release-plz from its published image, without Docker. Needs curl,
 # tar, gzip and sha256sum.
 #
-#   install.sh [<revision>] [<directory>]
+#   install.sh [<revision>] [<directory>] [<libc>]
 #
 # The revision is `latest`, the default, or a full commit of the fork, or the
-# digest of its image (sha256:...).
+# digest of its image (sha256:...). The libc is `musl`, the default, for a
+# static binary, or `gnu` for one that uses the glibc of the host.
 set -euo pipefail
 
 reference="${1:-latest}"
 directory="${2:-/usr/local/bin}"
+libc="${3:-musl}"
+case "$libc" in
+    musl) repository=structured-world/release-plz ;;
+    gnu) repository=structured-world/release-plz-gnu ;;
+    *) echo "the libc is musl or gnu, not $libc" >&2; exit 1 ;;
+esac
 if [[ ! "$reference" =~ ^(latest|[0-9a-f]{40}|sha256:[0-9a-f]{64})$ ]]; then
     echo "not latest, a full commit or an image digest: $reference" >&2
     exit 1
@@ -20,7 +27,6 @@ if [[ "$(uname -sm)" != "Linux x86_64" ]]; then
 fi
 
 registry="${RELEASE_PLZ_REGISTRY:-https://ghcr.io}"
-repository=structured-world/release-plz
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

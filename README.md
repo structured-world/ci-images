@@ -82,6 +82,18 @@ In a Dockerfile:
 COPY --from=ghcr.io/structured-world/release-plz /usr/local/bin/release-plz /usr/local/bin/
 ```
 
+For a binary that uses the glibc of the host, there is
+`ghcr.io/structured-world/release-plz-gnu`, with the same tags. The action takes
+`libc: gnu`, and the script takes `gnu` after the directory:
+
+```bash
+bash install.sh latest "$PWD/bin" gnu
+```
+
+It is built on the current Fedora, checked on every supported Fedora and on the
+current Debian, and needs no shared library besides glibc and libgcc. On an
+older system, take the static one.
+
 A project that has to stay on one build gives its full commit instead of
 `latest`: `revision: <commit>` for the action, the first argument for the
 script, the tag in a Dockerfile.

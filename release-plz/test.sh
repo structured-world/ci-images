@@ -27,16 +27,40 @@ cat >release-plz.toml <<'TOML'
 git_only = true
 publish = false
 semver_check = false
+
+# Loops, conditions and filters: a template parser that misjudges the stack of
+# the C library fails on them.
+[changelog]
+body = """
+
+## v{{ version }} - {{ timestamp | date(format="%Y-%m-%d") }}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | upper_first }}
+
+{% for commit in commits %}
+{%- if commit.scope -%}
+- *({{ commit.scope }})* {% if commit.breaking %}[**breaking**] {% endif %}{{ commit.message }}
+{% else -%}
+- {% if commit.breaking %}[**breaking**] {% endif %}{{ commit.message }}
+{% endif -%}
+{% endfor -%}
+{% endfor %}"""
+commit_parsers = [
+    { message = "^feat", group = "added" },
+    { message = "^fix", group = "fixed" },
+]
 TOML
 cargo generate-lockfile
 git add -A
 git commit --quiet -m 'feat: first version'
 git tag v0.1.0
 echo '// fixed' >>src/lib.rs
-git commit --quiet -am 'fix: keep the last entry'
+git commit --quiet -am 'fix(core): keep the last entry'
 
 release-plz update
 
 grep -qx 'version = "0.1.1"' Cargo.toml
-grep -q 'keep the last entry' CHANGELOG.md
+grep -q '^## v0.1.1 - 20' CHANGELOG.md
+grep -qx '### Fixed' CHANGELOG.md
+grep -qxF -- '- *(core)* keep the last entry' CHANGELOG.md
 echo "planned 0.1.1 with $(release-plz --version), $(cargo --version)"

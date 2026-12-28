@@ -21,16 +21,13 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  IMAGE: ghcr.io/structured-world/release-plz
-
 jobs:
   plan:
     name: Find the commit to build
     runs-on: ubuntu-latest
     outputs:
       revision: ${{ steps.plan.outputs.revision }}
-      published: ${{ steps.plan.outputs.published }}
+      builds: ${{ steps.plan.outputs.builds }}
       head: ${{ steps.plan.outputs.head }}
     steps:
       - uses: actions/checkout@v7
@@ -55,34 +52,48 @@ jobs:
 
           # A published commit is never replaced. An answer other than "it is
           # there" and "it is not" must not pass for either of them.
-          path=${IMAGE#ghcr.io/}
-          answer=$(curl -sS --retry 5 "https://ghcr.io/token?scope=repository:$path:pull")
-          token=$(jq -r '.token // empty' <<<"$answer")
-          if [[ -z "$token" ]]; then
-            jq -e '.errors[0].code == "DENIED"' <<<"$answer" # No such package yet.
-            published=false
-          else
+          published() {
+            local path=$1 answer token status
+            answer=$(curl -sS --retry 5 "https://ghcr.io/token?scope=repository:$path:pull")
+            token=$(jq -r '.token // empty' <<<"$answer")
+            if [[ -z "$token" ]]; then
+              jq -e '.errors[0].code == "DENIED"' <<<"$answer" >&2 # No such package yet.
+              echo false
+              return
+            fi
             status=$(curl -sS --retry 5 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" \
               -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
               "https://ghcr.io/v2/$path/manifests/$revision")
             case "$status" in
-              200) published=true ;;
-              404) published=false ;;
-              *) echo "the registry answered $status" >&2; exit 1 ;;
+              200) echo true ;;
+              404) echo false ;;
+              *) echo "the registry answered $status" >&2; return 1 ;;
             esac
-          fi
-          echo "$revision, published: $published"
-          printf '%s\n' "revision=$revision" "published=$published" "head=$head" >>"$GITHUB_OUTPUT"
+          }
+          musl=$(published structured-world/release-plz)
+          gnu=$(published structured-world/release-plz-gnu)
+          echo "$revision, published for musl: $musl, for gnu: $gnu"
+          builds=$(jq -nc --argjson musl "$musl" --argjson gnu "$gnu" --arg event "$GITHUB_EVENT_NAME" '
+            [ {libc: "musl", image: "ghcr.io/structured-world/release-plz", published: $musl},
+              {libc: "gnu", image: "ghcr.io/structured-world/release-plz-gnu", published: $gnu} ]
+            | map(select($event == "pull_request" or (.published | not)) | del(.published))')
+          printf '%s\n' "revision=$revision" "builds=$builds" "head=$head" >>"$GITHUB_OUTPUT"
 
   build:
-    name: Build and check
+    name: Build and check (${{ matrix.libc }})
     needs: plan
-    if: github.event_name == 'pull_request' || needs.plan.outputs.published == 'false'
+    if: needs.plan.outputs.builds != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.builds) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     env:
+      LIBC: ${{ matrix.libc }}
+      IMAGE: ${{ matrix.image }}
       REVISION: ${{ needs.plan.outputs.revision }}
       HEAD: ${{ needs.plan.outputs.head }}
     steps:
@@ -90,34 +101,59 @@ jobs:
       - name: Build
         # Without a provenance record the tag is the image itself, not an index.
         run: |
-          docker build --tag candidate --provenance=false --build-arg "REVISION=$REVISION" \
+          docker build --tag candidate --provenance=false \
+            --build-arg "REVISION=$REVISION" --build-arg "LIBC=$LIBC" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$REVISION" \
-            --label "org.opencontainers.image.description=release-plz of the structured-world fork" \
+            --label "org.opencontainers.image.description=release-plz of the structured-world fork, $LIBC" \
             --label "org.opencontainers.image.licenses=MIT OR Apache-2.0" release-plz
-      - name: The binary needs no library
-        # The image has nothing else in it.
-        run: docker run --rm --network none candidate --version
       - name: Install it from a registry by every kind of revision
         run: |
           docker run --detach --name registry --publish 127.0.0.1:5000:5000 registry:3
           curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:5000/v2/
-          local=127.0.0.1:5000/structured-world/release-plz
+          local=127.0.0.1:5000/${IMAGE#ghcr.io/}
           docker tag candidate "$local:$REVISION"
           docker push "$local:$REVISION"
           docker tag candidate "$local:latest"
           docker push "$local:latest"
           export RELEASE_PLZ_REGISTRY=http://127.0.0.1:5000
-          release-plz/install.sh "$REVISION" "$RUNNER_TEMP/by-commit" | tee installed
+          release-plz/install.sh "$REVISION" "$RUNNER_TEMP/by-commit" "$LIBC" | tee installed
           digest=$(sed 's/.*image //' installed)
-          release-plz/install.sh "$digest" "$RUNNER_TEMP/by-digest"
-          release-plz/install.sh latest "$RUNNER_TEMP/latest"
+          release-plz/install.sh "$digest" "$RUNNER_TEMP/by-digest" "$LIBC"
+          release-plz/install.sh latest "$RUNNER_TEMP/latest" "$LIBC"
           cmp "$RUNNER_TEMP/by-commit/release-plz" "$RUNNER_TEMP/by-digest/release-plz"
           cmp "$RUNNER_TEMP/by-commit/release-plz" "$RUNNER_TEMP/latest/release-plz"
-          if release-plz/install.sh "sha256:$(printf '0%.0s' {1..64})" "$RUNNER_TEMP/unknown"; then exit 1; fi
-      - name: Plan a release on an old and on a current system
+          if release-plz/install.sh "sha256:$(printf '0%.0s' {1..64})" "$RUNNER_TEMP/unknown" "$LIBC"; then exit 1; fi
+      - name: The binary needs no library but those of the C library
         run: |
-          for system in rust:bullseye rust:latest; do
+          binary=$RUNNER_TEMP/by-digest/release-plz
+          needed=$(readelf --dynamic "$binary" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort)
+          echo "libraries: ${needed:-none}"
+          if [[ "$LIBC" == musl ]]; then
+            [[ -z "$needed" ]]
+            exit
+          fi
+          if grep -vxE 'libc\.so\.6|libm\.so\.6|libgcc_s\.so\.1|ld-linux-x86-64\.so\.2' <<<"$needed"; then exit 1; fi
+          echo "glibc: $(readelf --version-info "$binary" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1) or newer"
+      - name: Plan a release on the systems it is for
+        run: |
+          if [[ "$LIBC" == musl ]]; then
+            systems=(rust:bullseye rust:latest)
+          else
+            systems=(rust:latest)
+            releases=$(curl -fsS --retry 5 'https://bodhi.fedoraproject.org/releases/?state=current&rows_per_page=100' |
+              jq -r '.releases[] | select(.id_prefix == "FEDORA") | .version')
+            [[ -n "$releases" ]]
+            for release in $releases; do
+              docker build --tag "fedora-cargo:$release" - <<DOCKERFILE
+          FROM fedora:$release
+          RUN dnf install -y --setopt=install_weak_deps=False cargo git-core
+          DOCKERFILE
+              systems+=("fedora-cargo:$release")
+            done
+          fi
+          for system in "${systems[@]}"; do
+            echo "== $system"
             docker run --rm --network none "$system" ldd --version | head -n 1
             docker run --rm --network none -v "$PWD/release-plz/test.sh:/test.sh:ro" \
               -v "$RUNNER_TEMP/by-digest/release-plz:/usr/local/bin/release-plz:ro" "$system" bash /test.sh
@@ -138,15 +174,20 @@ jobs:
           done
 
   install:
-    name: Install the published binary
+    name: Install the published binary (${{ matrix.libc }})
     needs: [plan, build]
     if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.builds) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: ./release-plz
         with:
           revision: ${{ needs.plan.outputs.revision }}
+          libc: ${{ matrix.libc }}
       - run: release-plz --version
 
   # GitHub turns the schedule of a public repository off after sixty days
