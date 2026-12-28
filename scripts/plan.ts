@@ -1,8 +1,10 @@
-// Decides which images to build: those whose inputs differ from what the
-// published image was built from. Prints the matrix of the build job.
+// Decides which images to build and prints the plan the build jobs follow. A
+// release of stable Rust is what puts every image out of date: the build then
+// takes the current system, packages, tools and browsers along.
 //
-//   node scripts/plan.ts         images that are out of date
-//   node scripts/plan.ts --all   every image
+//   node scripts/plan.ts                images that are out of date
+//   node scripts/plan.ts --playwright   the images with browsers, in any case
+//   node scripts/plan.ts --all          every image, in any case
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -10,16 +12,20 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const REGISTRY = 'ghcr.io/structured-world';
-const UBUNTU = 'ubuntu:26.04';
+/** The current long-term release, which is what Playwright builds on too. */
+const UBUNTU = 'ubuntu:latest';
 const PLAYWRIGHT = 'mcr.microsoft.com/playwright';
 
-/** Label of a published image that identifies what it was built from. */
+/** Label of a published image that identifies its Rust release and recipe. */
 export const INPUTS_LABEL = 'world.structured.ci-images.inputs';
 
+/** Label that identifies what the toolchain layer of an image was built from. */
+export const TOOLCHAIN_LABEL = 'world.structured.ci-images.toolchain';
+
 /**
- * How many Playwright minor releases are kept up to date. A project needs the
- * image of exactly the release it has locked, and moves to a new one later
- * than it appears.
+ * How many Playwright minor releases have an image. A project needs the image
+ * of exactly the release it has locked, and moves to a new one later than it
+ * appears. A release that has no image yet gets one without waiting for Rust.
  */
 const PLAYWRIGHT_MINORS = 3;
 
@@ -29,8 +35,22 @@ export interface Image {
   /** Arguments of the Dockerfile. */
   args: Record<string, string>;
   inputs: string;
+  toolchain: string;
   /** Release of Playwright whose browsers the image has, or empty. */
   playwright: string;
+}
+
+export interface Plan {
+  /** The image with Rust alone, if it is out of date. */
+  rust: Image | null;
+  /** The images with browsers that are out of date. */
+  browsers: Image[];
+  /**
+   * Published image to take the toolchain layer from, or empty if the layer
+   * is to be built. All images share the layer, so while the image with Rust
+   * stays, so does its layer.
+   */
+  toolchain: string;
 }
 
 /** The newest patch of each of the last `count` minor releases, newest first. */
@@ -47,11 +67,6 @@ export function latestPatches(versions: string[], count: number): string[] {
     .sort((a, b) => b[0] - a[0] || b[1] - a[1])
     .slice(0, count)
     .map((version) => version.join('.'));
-}
-
-/** Number of whole weeks since the epoch: system packages have no one version. */
-export function week(now: Date): number {
-  return Math.floor(now.getTime() / (7 * 24 * 3600 * 1000));
 }
 
 /** The release that the manifest of the stable channel names. */
@@ -94,8 +109,8 @@ function inspect(reference: string, format: string): string {
   }).trim();
 }
 
-/** What the published image was built from; undefined if there is none. */
-function published(reference: string): string | undefined {
+/** Labels of the published image; none if it does not exist. */
+function published(reference: string): Record<string, string> {
   let image: string;
   try {
     image = inspect(reference, '{{json .Image}}');
@@ -103,18 +118,19 @@ function published(reference: string): string | undefined {
     // The registry does not say that a package is missing: it refuses a token
     // for it. Any other failure is not an answer and must not pass for one.
     const reason = String((error as { stderr?: string }).stderr);
-    if (/not found|denied|403 Forbidden/i.test(reason)) return undefined;
+    if (/not found|denied|403 Forbidden/i.test(reason)) return {};
     throw error;
   }
-  return (JSON.parse(image) as { config?: { Labels?: Record<string, string> } }).config?.Labels?.[INPUTS_LABEL];
+  return (JSON.parse(image) as { config?: { Labels?: Record<string, string> } }).config?.Labels ?? {};
 }
 
-async function plan(all: boolean): Promise<Image[]> {
-  const [manifest, nextest, deny, llvmCov, protoc, buf, npm] = await Promise.all([
+async function plan(force: 'nothing' | 'browsers' | 'everything'): Promise<Plan> {
+  const [manifest, nextest, deny, llvmCov, chef, protoc, buf, npm] = await Promise.all([
     get('https://static.rust-lang.org/dist/channel-rust-stable.toml').then((response) => response.text()),
     release('nextest-rs/nextest', 'cargo-nextest-'),
     release('EmbarkStudios/cargo-deny', ''),
     release('taiki-e/cargo-llvm-cov', 'v'),
+    release('LukeMathWalker/cargo-chef', 'v'),
     release('protocolbuffers/protobuf', 'v'),
     release('bufbuild/buf', 'v'),
     get('https://registry.npmjs.org/playwright').then((response) => response.json()),
@@ -125,30 +141,43 @@ async function plan(all: boolean): Promise<Image[]> {
     NEXTEST_VERSION: nextest,
     DENY_VERSION: deny,
     LLVM_COV_VERSION: llvmCov,
+    CHEF_VERSION: chef,
     PROTOC_VERSION: protoc,
     BUF_VERSION: buf,
   };
   const recipe = readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8');
+  const toolchain = identify([tools, recipe]);
+  const inputs = identify([rust, recipe]);
 
   const image = (name: string, base: string, tags: string[], playwright: string): Image => {
-    const args = { BASE: `${base}@${inspect(base, '{{.Manifest.Digest}}')}`, ...tools };
-    return { name, tags, args, playwright, inputs: identify([args, recipe, week(new Date())]) };
+    return { name, tags, args: { BASE: base, ...tools }, playwright, toolchain, inputs };
   };
   const releases = latestPatches(Object.keys((npm as { versions: object }).versions), PLAYWRIGHT_MINORS);
-  const images = [
-    image(`${REGISTRY}/rust-ci`, UBUNTU, ['stable', rust], ''),
-    ...releases.map((version, place) =>
-      image(
-        `${REGISTRY}/rust-browsers-ci`,
-        `${PLAYWRIGHT}:v${version}`,
-        place === 0 ? [`v${version}`, 'latest'] : [`v${version}`],
-        version,
-      ),
+  const plain = image(`${REGISTRY}/rust-ci`, UBUNTU, ['stable', rust], '');
+  const browsers = releases.map((version, place) =>
+    image(
+      `${REGISTRY}/rust-browsers-ci`,
+      `${PLAYWRIGHT}:v${version}`,
+      place === 0 ? [`v${version}`, 'latest'] : [`v${version}`],
+      version,
     ),
-  ];
-  return all ? images : images.filter(({ name, tags, inputs }) => published(`${name}:${tags[0]}`) !== inputs);
+  );
+  const labels = published(`${plain.name}:${plain.tags[0]}`);
+  const rebuildRust = force === 'everything' || labels[INPUTS_LABEL] !== inputs;
+  return {
+    rust: rebuildRust ? plain : null,
+    browsers: browsers.filter(
+      ({ name, tags }) => force !== 'nothing' || published(`${name}:${tags[0]}`)[INPUTS_LABEL] !== inputs,
+    ),
+    toolchain: !rebuildRust || labels[TOOLCHAIN_LABEL] === toolchain ? `${plain.name}:${plain.tags[0]}` : '',
+  };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  console.log(JSON.stringify(await plan(process.argv.includes('--all'))));
+  const force = process.argv.includes('--all')
+    ? 'everything'
+    : process.argv.includes('--playwright')
+      ? 'browsers'
+      : 'nothing';
+  console.log(JSON.stringify(await plan(force)));
 }

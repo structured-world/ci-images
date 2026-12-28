@@ -10,10 +10,14 @@ on:
     - cron: '17 */3 * * *'
   workflow_dispatch:
     inputs:
-      all:
-        description: Rebuild every image, changed or not
-        type: boolean
-        default: false
+      rebuild:
+        description: What to rebuild
+        type: choice
+        options:
+          - out of date
+          - images with Playwright
+          - every image
+        default: images with Playwright
 
 # Two runs publishing at once could leave the older image under a tag.
 concurrency:
@@ -31,7 +35,9 @@ jobs:
       contents: read
       packages: read
     outputs:
-      images: ${{ steps.plan.outputs.images }}
+      rust: ${{ steps.plan.outputs.rust }}
+      browsers: ${{ steps.plan.outputs.browsers }}
+      toolchain: ${{ steps.plan.outputs.toolchain }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -46,19 +52,61 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           # A pull request builds everything: its change may be to the recipe.
-          EVERY: ${{ github.event_name == 'pull_request' || inputs.all }}
+          REBUILD: ${{ github.event_name == 'pull_request' && 'every image' || inputs.rebuild }}
         run: |
           docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
-          options=()
-          [[ "$EVERY" != true ]] || options+=(--all)
-          images=$(node scripts/plan.ts "${options[@]}")
-          jq . <<<"$images"
-          echo "images=$images" >>"$GITHUB_OUTPUT"
+          case "$REBUILD" in
+            'every image') options=(--all) ;;
+            'images with Playwright') options=(--playwright) ;;
+            *) options=() ;;
+          esac
+          plan=$(node scripts/plan.ts "${options[@]}")
+          jq . <<<"$plan"
+          jq -r '"rust=\(.rust | tojson)", "browsers=\(.browsers | tojson)", "toolchain=\(.toolchain)"' \
+            <<<"$plan" >>"$GITHUB_OUTPUT"
 
-  image:
-    name: ${{ matrix.image.name }}:${{ matrix.image.tags[0] }}
+  rust:
+    name: rust-ci
     needs: plan
-    if: needs.plan.outputs.images != '[]'
+    if: needs.plan.outputs.rust != 'null'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ${{ needs.plan.outputs.rust }}
+      TOOLCHAIN: ${{ needs.plan.outputs.toolchain }}
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          scripts/build.sh "$IMAGE" "$TOOLCHAIN"
+      - name: Check
+        run: scripts/check.sh candidate
+      - name: Hand the toolchain to the images with browsers
+        if: needs.plan.outputs.browsers != '[]'
+        run: |
+          docker tag candidate rust-ci-checked
+          docker save rust-ci-checked | zstd -T0 -3 -o rust-ci.tar.zst
+      - uses: actions/upload-artifact@v7
+        if: needs.plan.outputs.browsers != '[]'
+        with:
+          name: rust-ci
+          path: rust-ci.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Publish
+        if: github.event_name != 'pull_request'
+        run: scripts/publish.sh "$IMAGE"
+
+  browsers:
+    name: rust-browsers-ci:${{ matrix.image.tags[0] }}
+    needs: [plan, rust]
+    # The image with Rust alone may have been up to date, and its job skipped.
+    if: ${{ !cancelled() && !failure() && needs.plan.outputs.browsers != '[]' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -66,53 +114,48 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ${{ fromJSON(needs.plan.outputs.images) }}
+        image: ${{ fromJSON(needs.plan.outputs.browsers) }}
     env:
       IMAGE: ${{ toJSON(matrix.image) }}
-      NAME: ${{ matrix.image.name }}
+      TOOLCHAIN: ${{ needs.rust.result == 'success' && 'rust-ci-checked' || needs.plan.outputs.toolchain }}
+      TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-
+      - uses: actions/download-artifact@v8
+        if: needs.rust.result == 'success'
+        with:
+          name: rust-ci
+          path: ${{ runner.temp }}
+      - name: Take the toolchain that was just checked
+        if: needs.rust.result == 'success'
+        run: zstd -dc "$RUNNER_TEMP/rust-ci.tar.zst" | docker load
       - name: Build
         run: |
-          mapfile -t arguments < <(jq -r '.args | to_entries[] | "--build-arg", "\(.key)=\(.value)"' <<<"$IMAGE")
-          docker build --tag candidate "${arguments[@]}" \
-            --label "world.structured.ci-images.inputs=$(jq -r .inputs <<<"$IMAGE")" \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.version=$(jq -r '.tags[0]' <<<"$IMAGE")" \
-            --label "org.opencontainers.image.description=Stable Rust and its CI tools" \
-            --label "org.opencontainers.image.licenses=Apache-2.0" .
-
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          scripts/build.sh "$IMAGE" "$TOOLCHAIN"
       - name: Check
         run: scripts/check.sh candidate "$(jq -r .playwright <<<"$IMAGE")"
-
       - name: Publish
         if: github.event_name != 'pull_request'
-        env:
-          TOKEN: ${{ github.token }}
-        run: |
-          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
-          for tag in $(jq -r '.tags[]' <<<"$IMAGE"); do
-            docker tag candidate "$NAME:$tag"
-            docker push "$NAME:$tag"
-          done
+        run: scripts/publish.sh "$IMAGE"
 
   # One name for the branch rules: the images themselves change with releases.
   ready:
     name: Images are ready
-    needs: [plan, image]
+    needs: [plan, rust, browsers]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Every image was built and passed its checks, or none was needed
         env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
           PLAN: ${{ needs.plan.result }}
-          IMAGE: ${{ needs.image.result }}
-        run: '[[ "$PLAN" == success && ( "$IMAGE" == success || "$IMAGE" == skipped ) ]]'
+        run: |
+          [[ "$PLAN" == success ]]
+          jq -e 'all(. == "success" or . == "skipped")' <<<"$RESULTS"
 
   # GitHub turns the schedule of a public repository off after sixty days
   # without a commit, and the images would silently stop following releases.
