@@ -1,2 +1,71 @@
 # ci-images
-Container images for CI: stable Rust with its test tools, and the same with Playwright browsers
+
+Container images for CI jobs, so that a job starts with its tools instead of
+installing them.
+
+| Image | Tags | What it has |
+|---|---|---|
+| `ghcr.io/structured-world/rust-ci` | `stable`, and the Rust release, such as `1.101.0` | Ubuntu, stable Rust and the tools below |
+| `ghcr.io/structured-world/rust-browsers-ci` | `v` and the Playwright release, such as `v1.66.1`; `latest` | The same, with Node, Chromium, Firefox and WebKit of that Playwright release |
+
+Both have:
+
+- stable Rust with Clippy, rustfmt and the LLVM tools, and the targets
+  `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`;
+- cargo-nextest, cargo-deny and cargo-llvm-cov;
+- protoc with the well-known types, and buf;
+- gcc, g++, cmake, make, mold, pkgconf, git, jq, rsync and zstd.
+
+The images are for `linux/amd64`.
+
+## Use
+
+```yaml
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: ghcr.io/structured-world/rust-ci:stable
+    env:
+      # Only if the project has a rust-toolchain.toml that names more targets
+      # or components than the image has: they would be downloaded.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo nextest run --workspace
+```
+
+The browser image has to match the Playwright release the project has locked:
+each release drives its own builds of the browsers.
+
+A job starts as root. For tests that check permissions, the images have an
+ordinary account, `ci`:
+
+```yaml
+      - run: |
+          chown -R ci . "$CARGO_HOME"
+          runuser -u ci -- env HOME=/home/ci cargo nextest run --workspace
+```
+
+## Updates
+
+Every three hours a workflow compares what the published images were built from
+with the current releases. An image is rebuilt when any of these is new:
+
+- stable Rust;
+- Playwright, and the browsers that come with it;
+- the base system image;
+- a tool from the list above.
+
+Each image is also rebuilt at least weekly, for the updates of system packages.
+The browser image is kept up to date for the newest patch of the last three
+Playwright minor releases.
+
+An image is published only after it has formatted, linted, built and tested a
+Rust project, and started every browser, with no network.
+
+## Licence
+
+The recipes are under the [Apache License 2.0](LICENSE); the software inside
+the images has licences of its own. Contributions are accepted under the
+[Structured World Contributor License Agreement](https://sw.foundation/cla);
+see [CONTRIBUTING.md](CONTRIBUTING.md).
