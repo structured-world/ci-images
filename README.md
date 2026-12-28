@@ -66,8 +66,8 @@ ordinary account, `ci`:
 
 `ghcr.io/structured-world/release-plz` is a ready build of
 [our fork of release-plz](https://github.com/structured-world/release-plz): one
-static binary, `/usr/local/bin/release-plz`, for any `linux/amd64` host. Git
-and Cargo are the host's.
+static binary, `/usr/local/bin/release-plz`, for any Linux host, amd64 or
+arm64. Git and Cargo are the host's.
 
 The tag is the full commit of the fork. New commits of its main branch are
 built every three hours, and a published commit is never built again. `latest`

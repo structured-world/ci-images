@@ -14,17 +14,18 @@ if [[ ! "$reference" =~ ^(latest|[0-9a-f]{40}|sha256:[0-9a-f]{64})$ ]]; then
     echo "not latest, a full commit or an image digest: $reference" >&2
     exit 1
 fi
-if [[ "$(uname -sm)" != "Linux x86_64" ]]; then
-    echo "there is a binary for Linux x86_64 only, not for $(uname -sm)" >&2
-    exit 1
-fi
+case "$(uname -sm)" in
+    "Linux x86_64") architecture=amd64 ;;
+    "Linux aarch64") architecture=arm64 ;;
+    *) echo "there are binaries for Linux x86_64 and aarch64, not for $(uname -sm)" >&2; exit 1 ;;
+esac
 
 registry="${RELEASE_PLZ_REGISTRY:-https://ghcr.io}"
 repository=structured-world/release-plz
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-headers=(-H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json')
+headers=(-H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json')
 if [[ "$registry" == https://ghcr.io ]]; then
     # The registry wants a token even for what is public; anyone gets one.
     answer=$(curl -fsS --retry 5 "$registry/token?scope=repository:$repository:pull")
@@ -51,7 +52,27 @@ verify() {
 download "manifests/$reference" "$work/manifest"
 [[ "$reference" != sha256:* ]] || verify "$work/manifest" "$reference"
 
-if [[ ! "$(<"$work/manifest")" =~ \"layers\".*\"(sha256:[0-9a-f]{64})\" ]]; then
+# The manifest is either of one image or a list of them by architecture, an
+# entry of which gives the digest before the platform.
+cp "$work/manifest" "$work/image"
+manifest=$(tr -d '[:space:]' <"$work/manifest")
+if [[ "$manifest" == *'"manifests":['* ]]; then
+    digest=
+    while read -r entry; do
+        if [[ "$entry" == *"\"architecture\":\"$architecture\""* &&
+            "$entry" =~ \"digest\":\"(sha256:[0-9a-f]{64})\" ]]; then
+            digest="${BASH_REMATCH[1]}"
+        fi
+    done <<<"${manifest//\{\"mediaType\"/$'\n'\{\"mediaType\"}"
+    if [[ -z "$digest" ]]; then
+        echo "$reference has no image for $architecture" >&2
+        exit 1
+    fi
+    download "manifests/$digest" "$work/image"
+    verify "$work/image" "$digest"
+fi
+
+if [[ ! "$(<"$work/image")" =~ \"layers\".*\"(sha256:[0-9a-f]{64})\" ]]; then
     echo "the image has no layer" >&2
     exit 1
 fi
