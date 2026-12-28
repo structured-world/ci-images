@@ -61,8 +61,6 @@ In GitHub Actions, on any runner and without Docker:
 
 ```yaml
       - uses: structured-world/ci-images/release-plz@main
-        with:
-          revision: <full commit>
       - run: release-plz update
 ```
 
@@ -70,15 +68,18 @@ In any other shell job:
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/structured-world/ci-images/main/release-plz/install.sh
-bash install.sh <full commit> "$PWD/bin"
+bash install.sh latest "$PWD/bin"
 ```
 
-Both print the digest of the image. Give that digest (`sha256:...`) instead of
-the commit to accept those exact bytes and nothing else. In a Dockerfile:
+In a Dockerfile:
 
 ```dockerfile
-COPY --from=ghcr.io/structured-world/release-plz:<commit> /usr/local/bin/release-plz /usr/local/bin/
+COPY --from=ghcr.io/structured-world/release-plz /usr/local/bin/release-plz /usr/local/bin/
 ```
+
+A project that has to stay on one build gives its full commit instead of
+`latest`: `revision: <commit>` for the action, the first argument for the
+script, the tag in a Dockerfile.
 
 ## Updates
 

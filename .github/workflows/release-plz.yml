@@ -98,18 +98,22 @@ jobs:
       - name: The binary needs no library
         # The image has nothing else in it.
         run: docker run --rm --network none candidate --version
-      - name: Install it from a registry by commit and by digest
+      - name: Install it from a registry by every kind of revision
         run: |
           docker run --detach --name registry --publish 127.0.0.1:5000:5000 registry:3
           curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:5000/v2/
           local=127.0.0.1:5000/structured-world/release-plz
           docker tag candidate "$local:$REVISION"
           docker push "$local:$REVISION"
+          docker tag candidate "$local:latest"
+          docker push "$local:latest"
           export RELEASE_PLZ_REGISTRY=http://127.0.0.1:5000
           release-plz/install.sh "$REVISION" "$RUNNER_TEMP/by-commit" | tee installed
           digest=$(sed 's/.*image //' installed)
           release-plz/install.sh "$digest" "$RUNNER_TEMP/by-digest"
+          release-plz/install.sh latest "$RUNNER_TEMP/latest"
           cmp "$RUNNER_TEMP/by-commit/release-plz" "$RUNNER_TEMP/by-digest/release-plz"
+          cmp "$RUNNER_TEMP/by-commit/release-plz" "$RUNNER_TEMP/latest/release-plz"
           if release-plz/install.sh "sha256:$(printf '0%.0s' {1..64})" "$RUNNER_TEMP/unknown"; then exit 1; fi
       - name: Plan a release on an old and on a current system
         run: |

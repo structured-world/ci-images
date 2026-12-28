@@ -2,16 +2,16 @@
 # Installs release-plz from its published image, without Docker. Needs curl,
 # tar, gzip and sha256sum.
 #
-#   install.sh <commit of the fork | sha256:<digest of the image>> [<directory>]
+#   install.sh [<revision>] [<directory>]
 #
-# A digest names exact bytes. A commit is a tag of the registry: it is
-# published once, but only the digest proves it.
+# The revision is `latest`, the default, or a full commit of the fork, or the
+# digest of its image (sha256:...).
 set -euo pipefail
 
-reference="${1:?a full commit or an image digest}"
+reference="${1:-latest}"
 directory="${2:-/usr/local/bin}"
-if [[ ! "$reference" =~ ^([0-9a-f]{40}|sha256:[0-9a-f]{64})$ ]]; then
-    echo "not a full commit or an image digest: $reference" >&2
+if [[ ! "$reference" =~ ^(latest|[0-9a-f]{40}|sha256:[0-9a-f]{64})$ ]]; then
+    echo "not latest, a full commit or an image digest: $reference" >&2
     exit 1
 fi
 if [[ "$(uname -sm)" != "Linux x86_64" ]]; then
