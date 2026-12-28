@@ -1,0 +1,16 @@
+name: Install release-plz
+description: Installs a ready release-plz of the structured-world fork, without Docker or a Rust build
+inputs:
+  revision:
+    description: The newest build, or a full commit of the fork, or the digest of its image (sha256:...)
+    default: latest
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        REVISION: ${{ inputs.revision }}
+        SCRIPT: ${{ github.action_path }}/install.sh
+      run: |
+        "$SCRIPT" "$REVISION" "$RUNNER_TEMP/release-plz"
+        echo "$RUNNER_TEMP/release-plz" >>"$GITHUB_PATH"
