@@ -23,7 +23,7 @@ RUN curl --proto '=https' -fsSL https://sh.rustup.rs -o /tmp/rustup-init.sh; \
     sh /tmp/rustup-init.sh -y --no-modify-path --profile minimal \
         --default-toolchain stable \
         --component clippy,rustfmt,llvm-tools \
-        --target thumbv7em-none-eabihf,wasm32-unknown-unknown; \
+        --target x86_64-unknown-linux-musl,thumbv7em-none-eabihf,wasm32-unknown-unknown; \
     [[ "$(rustc --version)" == "rustc ${RUST_VERSION} "* ]]; \
     mkdir -p "$CARGO_HOME/registry"
 
@@ -65,13 +65,13 @@ FROM ${BASE}
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 # System packages, with the fixes the base does not have yet. zstd is what
-# actions/cache packs with.
+# actions/cache packs with; musl-tools compiles the C code of crates for musl.
 RUN export DEBIAN_FRONTEND=noninteractive; \
     apt-get update; \
     apt-get upgrade -y; \
     apt-get install -y --no-install-recommends \
         ca-certificates cmake curl file g++ gcc git jq libc6-dev make mold \
-        openssh-client pkgconf procps rsync unzip xz-utils zstd; \
+        musl-tools openssh-client pkgconf procps rsync unzip xz-utils zstd; \
     rm -rf /var/lib/apt/lists/*
 
 # For checks that mean nothing when run as root. Jobs start as root, because

@@ -10,12 +10,13 @@ installing them.
 
 Both have:
 
-- stable Rust with Clippy, rustfmt and the LLVM tools, and the targets
-  `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`;
+- stable Rust with Clippy, rustfmt and the LLVM tools. It builds for glibc, and
+  with `--target x86_64-unknown-linux-musl` static binaries; there are also the
+  targets `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`;
 - cargo-nextest, cargo-deny, cargo-llvm-cov and cargo-chef;
 - the newest [release-plz of our fork](#release-plz);
 - protoc with the well-known types, and buf;
-- gcc, g++, cmake, make, mold, pkgconf, git, jq, rsync and zstd.
+- gcc, g++, musl-gcc, cmake, make, mold, pkgconf, git, jq, rsync and zstd.
 
 Rust and these tools are in `/opt/rust`, in one layer that is the same in every
 image: a runner that uses several of them downloads it once per Rust
