@@ -114,6 +114,17 @@ wasm-tools parse module.wat -o module.wasm
 wasm-opt -O module.wasm -o optimised.wasm
 wasm-tools validate optimised.wasm
 
+# The compiler cache is off until a project turns it on; then a repeated build
+# comes from it. It does not cache incremental builds.
+[[ -z "${RUSTC_WRAPPER:-}" ]]
+export SCCACHE_DIR="$work/sccache"
+for _ in first repeated; do
+    cargo clean
+    RUSTC_WRAPPER=sccache CARGO_INCREMENTAL=0 cargo build
+done
+sccache --show-stats --stats-format json | jq -e '.stats.cache_hits.counts.Rust >= 1'
+sccache --stop-server
+
 for tool in cmake g++ git jq make pkgconf rsync unzip xz zstd; do
     command -v "$tool" >/dev/null || { echo "missing: $tool" >&2; exit 1; }
 done

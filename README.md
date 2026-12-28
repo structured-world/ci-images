@@ -17,6 +17,7 @@ Both have:
 - cargo-nextest, cargo-deny, cargo-llvm-cov, cargo-chef, cargo-hack,
   cargo-audit, cargo-cyclonedx and cargo-about;
 - wasm-tools, and Binaryen with wasm-opt;
+- sccache, which is [off until a project turns it on](#compiler-cache);
 - the newest [release-plz of our fork](#release-plz);
 - protoc with the well-known types, and buf;
 - mold, which Cargo links with for glibc and musl; nothing has to be set up;
@@ -61,6 +62,20 @@ ordinary account, `ci`:
           chown -R ci . "$CARGO_HOME"
           runuser -u ci -- env HOME=/home/ci cargo nextest run --workspace
 ```
+
+### Compiler cache
+
+A project whose runner keeps a directory between jobs can have sccache store
+compiled crates there:
+
+```yaml
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: /cache/sccache # A directory that outlives the job.
+      CARGO_INCREMENTAL: 0 # Incremental builds are not cached.
+```
+
+Without `RUSTC_WRAPPER`, Cargo does not use it.
 
 ## release-plz
 
