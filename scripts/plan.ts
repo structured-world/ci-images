@@ -127,6 +127,21 @@ function inspect(reference: string, format: string): string {
   }).trim();
 }
 
+const PLATFORMS = ['linux/amd64', 'linux/arm64'];
+
+/**
+ * Labels that the images of every platform under one tag have in common; none
+ * if a platform is missing. A tag with one platform is described without its
+ * name, and so has none either.
+ */
+export function commonLabels(described: object): Record<string, string> {
+  const images = described as Record<string, { config?: { Labels?: Record<string, string> } } | undefined>;
+  const [first, ...others] = PLATFORMS.map((platform) => images[platform]?.config?.Labels ?? {});
+  return Object.fromEntries(
+    Object.entries(first).filter(([name, value]) => others.every((labels) => labels[name] === value)),
+  );
+}
+
 /** Labels of the published image; none if it does not exist. */
 function published(reference: string): Record<string, string> {
   let image: string;
@@ -139,7 +154,7 @@ function published(reference: string): Record<string, string> {
     if (/not found|denied|403 Forbidden/i.test(reason)) return {};
     throw error;
   }
-  return (JSON.parse(image) as { config?: { Labels?: Record<string, string> } }).config?.Labels ?? {};
+  return commonLabels(JSON.parse(image) as object);
 }
 
 async function plan(force: 'nothing' | 'browsers' | 'everything'): Promise<Plan> {

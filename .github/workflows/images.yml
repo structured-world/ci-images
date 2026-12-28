@@ -66,10 +66,17 @@ jobs:
             <<<"$plan" >>"$GITHUB_OUTPUT"
 
   rust:
-    name: rust-ci
+    name: rust-ci (${{ matrix.architecture }})
     needs: plan
     if: needs.plan.outputs.rust != 'null'
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-latest
+          - architecture: arm64
+            runner: ubuntu-26.04-arm # GitHub has no `latest` for arm64.
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
@@ -93,21 +100,36 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: needs.plan.outputs.browsers != '[]'
         with:
-          name: rust-ci
+          name: rust-ci-${{ matrix.architecture }}
           path: rust-ci.tar.zst
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
-      - name: Publish
+      - name: Hand the image over for publication
         if: github.event_name != 'pull_request'
-        run: scripts/publish.sh "$IMAGE"
+        run: scripts/hand-over.sh "$IMAGE" "${{ matrix.architecture }}"
+
+  publish-rust:
+    name: Publish rust-ci
+    needs: [plan, rust]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ${{ needs.plan.outputs.rust }}
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/publish.sh "$IMAGE"
 
   browsers:
-    name: rust-browsers-ci:${{ matrix.image.tags[0] }}
+    name: rust-browsers-ci:${{ matrix.image.tags[0] }} (${{ matrix.architecture }})
     needs: [plan, rust]
     # The image with Rust alone may have been up to date, and its job skipped.
     if: ${{ !cancelled() && !failure() && needs.plan.outputs.browsers != '[]' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.architecture == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-latest' }}
     permissions:
       contents: read
       packages: write
@@ -115,6 +137,7 @@ jobs:
       fail-fast: false
       matrix:
         image: ${{ fromJSON(needs.plan.outputs.browsers) }}
+        architecture: [amd64, arm64]
     env:
       IMAGE: ${{ toJSON(matrix.image) }}
       TOOLCHAIN: ${{ needs.rust.result == 'success' && 'rust-ci-checked' || needs.plan.outputs.toolchain }}
@@ -127,7 +150,7 @@ jobs:
       - uses: actions/download-artifact@v8
         if: needs.rust.result == 'success'
         with:
-          name: rust-ci
+          name: rust-ci-${{ matrix.architecture }}
           path: ${{ runner.temp }}
       - name: Take the toolchain that was just checked
         if: needs.rust.result == 'success'
@@ -138,14 +161,35 @@ jobs:
           scripts/build.sh "$IMAGE" "$TOOLCHAIN"
       - name: Check
         run: scripts/check.sh candidate "$(jq -r .playwright <<<"$IMAGE")"
-      - name: Publish
+      - name: Hand the image over for publication
         if: github.event_name != 'pull_request'
-        run: scripts/publish.sh "$IMAGE"
+        run: scripts/hand-over.sh "$IMAGE" "${{ matrix.architecture }}"
+
+  publish-browsers:
+    name: Publish rust-browsers-ci:${{ matrix.image.tags[0] }}
+    needs: [plan, browsers]
+    # Without a function of its own the condition would take the skipped job of
+    # the image with Rust alone for a reason not to run.
+    if: ${{ !cancelled() && needs.browsers.result == 'success' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.plan.outputs.browsers) }}
+    env:
+      IMAGE: ${{ toJSON(matrix.image) }}
+      TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/publish.sh "$IMAGE"
 
   # One name for the branch rules: the images themselves change with releases.
   ready:
     name: Images are ready
-    needs: [plan, rust, browsers]
+    needs: [plan, rust, browsers, publish-rust, publish-browsers]
     if: always()
     runs-on: ubuntu-latest
     steps:
