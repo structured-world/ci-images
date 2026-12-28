@@ -12,9 +12,13 @@ Both have:
 
 - stable Rust with Clippy, rustfmt and the LLVM tools, and the targets
   `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`;
-- cargo-nextest, cargo-deny and cargo-llvm-cov;
+- cargo-nextest, cargo-deny, cargo-llvm-cov and cargo-chef;
 - protoc with the well-known types, and buf;
 - gcc, g++, cmake, make, mold, pkgconf, git, jq, rsync and zstd.
+
+Rust and these tools are in `/opt/rust`, in one layer that is the same in every
+image: a runner that uses several of them downloads it once, and again only
+when Rust or a tool has a new release.
 
 The images are for `linux/amd64`.
 

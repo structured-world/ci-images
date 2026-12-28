@@ -1,5 +1,5 @@
 // Decides which images to build: those whose inputs differ from what the
-// published image was built from. Prints the matrix of the build job.
+// published image was built from. Prints the plan the build jobs follow.
 //
 //   node scripts/plan.ts         images that are out of date
 //   node scripts/plan.ts --all   every image
@@ -16,6 +16,9 @@ const PLAYWRIGHT = 'mcr.microsoft.com/playwright';
 /** Label of a published image that identifies what it was built from. */
 export const INPUTS_LABEL = 'world.structured.ci-images.inputs';
 
+/** Label that identifies what the toolchain layer of an image was built from. */
+export const TOOLCHAIN_LABEL = 'world.structured.ci-images.toolchain';
+
 /**
  * How many Playwright minor releases are kept up to date. A project needs the
  * image of exactly the release it has locked, and moves to a new one later
@@ -29,8 +32,21 @@ export interface Image {
   /** Arguments of the Dockerfile. */
   args: Record<string, string>;
   inputs: string;
+  toolchain: string;
   /** Release of Playwright whose browsers the image has, or empty. */
   playwright: string;
+}
+
+export interface Plan {
+  /** The image with Rust alone, if it is out of date. */
+  rust: Image | null;
+  /** The images with browsers that are out of date. */
+  browsers: Image[];
+  /**
+   * Published image whose toolchain layer is current, or empty. The layer is
+   * taken from there, so that an update of system packages leaves it as it is.
+   */
+  toolchain: string;
 }
 
 /** The newest patch of each of the last `count` minor releases, newest first. */
@@ -54,11 +70,14 @@ export function week(now: Date): number {
   return Math.floor(now.getTime() / (7 * 24 * 3600 * 1000));
 }
 
-/** The release that the manifest of the stable channel names. */
-export function rustVersion(manifest: string): string {
+/** The release that the manifest of the stable channel names, and its day. */
+export function rustRelease(manifest: string): { version: string; epoch: number } {
   const version = /^\[pkg\.rustc\]\nversion = "(\d+\.\d+\.\d+) /m.exec(manifest)?.[1];
-  if (version === undefined) throw new Error('the channel manifest names no rustc release');
-  return version;
+  const date = /^date = "(\d{4}-\d{2}-\d{2})"$/m.exec(manifest)?.[1];
+  if (version === undefined || date === undefined) {
+    throw new Error('the channel manifest names no rustc release or no date');
+  }
+  return { version, epoch: Date.parse(date) / 1000 };
 }
 
 function identify(inputs: unknown): string {
@@ -94,8 +113,8 @@ function inspect(reference: string, format: string): string {
   }).trim();
 }
 
-/** What the published image was built from; undefined if there is none. */
-function published(reference: string): string | undefined {
+/** Labels of the published image; none if it does not exist. */
+function published(reference: string): Record<string, string> {
   let image: string;
   try {
     image = inspect(reference, '{{json .Image}}');
@@ -103,50 +122,65 @@ function published(reference: string): string | undefined {
     // The registry does not say that a package is missing: it refuses a token
     // for it. Any other failure is not an answer and must not pass for one.
     const reason = String((error as { stderr?: string }).stderr);
-    if (/not found|denied|403 Forbidden/i.test(reason)) return undefined;
+    if (/not found|denied|403 Forbidden/i.test(reason)) return {};
     throw error;
   }
-  return (JSON.parse(image) as { config?: { Labels?: Record<string, string> } }).config?.Labels?.[INPUTS_LABEL];
+  return (JSON.parse(image) as { config?: { Labels?: Record<string, string> } }).config?.Labels ?? {};
 }
 
-async function plan(all: boolean): Promise<Image[]> {
-  const [manifest, nextest, deny, llvmCov, protoc, buf, npm] = await Promise.all([
+async function plan(all: boolean): Promise<Plan> {
+  const [manifest, nextest, deny, llvmCov, chef, protoc, buf, npm] = await Promise.all([
     get('https://static.rust-lang.org/dist/channel-rust-stable.toml').then((response) => response.text()),
     release('nextest-rs/nextest', 'cargo-nextest-'),
     release('EmbarkStudios/cargo-deny', ''),
     release('taiki-e/cargo-llvm-cov', 'v'),
+    release('LukeMathWalker/cargo-chef', 'v'),
     release('protocolbuffers/protobuf', 'v'),
     release('bufbuild/buf', 'v'),
     get('https://registry.npmjs.org/playwright').then((response) => response.json()),
   ]);
-  const rust = rustVersion(manifest);
+  const { version: rust, epoch } = rustRelease(manifest);
   const tools = {
+    // The time the builder gives to directories it creates for the toolchain
+    // layer: with the time of the build, no two copies would be the same.
+    SOURCE_DATE_EPOCH: String(epoch),
     RUST_VERSION: rust,
     NEXTEST_VERSION: nextest,
     DENY_VERSION: deny,
     LLVM_COV_VERSION: llvmCov,
+    CHEF_VERSION: chef,
     PROTOC_VERSION: protoc,
     BUF_VERSION: buf,
   };
   const recipe = readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8');
+  const toolchain = identify([tools, recipe]);
 
   const image = (name: string, base: string, tags: string[], playwright: string): Image => {
     const args = { BASE: `${base}@${inspect(base, '{{.Manifest.Digest}}')}`, ...tools };
-    return { name, tags, args, playwright, inputs: identify([args, recipe, week(new Date())]) };
+    return { name, tags, args, playwright, toolchain, inputs: identify([args, recipe, week(new Date())]) };
   };
   const releases = latestPatches(Object.keys((npm as { versions: object }).versions), PLAYWRIGHT_MINORS);
-  const images = [
-    image(`${REGISTRY}/rust-ci`, UBUNTU, ['stable', rust], ''),
-    ...releases.map((version, place) =>
-      image(
-        `${REGISTRY}/rust-browsers-ci`,
-        `${PLAYWRIGHT}:v${version}`,
-        place === 0 ? [`v${version}`, 'latest'] : [`v${version}`],
-        version,
-      ),
+  const plain = image(`${REGISTRY}/rust-ci`, UBUNTU, ['stable', rust], '');
+  const browsers = releases.map((version, place) =>
+    image(
+      `${REGISTRY}/rust-browsers-ci`,
+      `${PLAYWRIGHT}:v${version}`,
+      place === 0 ? [`v${version}`, 'latest'] : [`v${version}`],
+      version,
     ),
-  ];
-  return all ? images : images.filter(({ name, tags, inputs }) => published(`${name}:${tags[0]}`) !== inputs);
+  );
+  const labels = published(`${plain.name}:${plain.tags[0]}`);
+  return {
+    rust: all || labels[INPUTS_LABEL] !== plain.inputs ? plain : null,
+    browsers: browsers.filter(
+      ({ name, tags, inputs }) => all || published(`${name}:${tags[0]}`)[INPUTS_LABEL] !== inputs,
+    ),
+    // The tag may move before the build reads it; the digest does not.
+    toolchain:
+      labels[TOOLCHAIN_LABEL] === toolchain
+        ? `${plain.name}@${inspect(`${plain.name}:${plain.tags[0]}`, '{{.Manifest.Digest}}')}`
+        : '',
+  };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

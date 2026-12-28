@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { latestPatches, rustVersion, week } from './plan.ts';
+import { latestPatches, rustRelease, week } from './plan.ts';
 
 // Versions sort as numbers, not as text, and pre-releases are never built.
 test('keeps the newest patch of each of the last minor releases', () => {
@@ -12,17 +12,23 @@ test('a new major release comes before the minors of the old one', () => {
   assert.deepEqual(latestPatches(['1.70.3', '2.0.0'], 2), ['2.0.0', '1.70.3']);
 });
 
-// The manifest lists many packages with versions of their own.
-test('reads the compiler release and no other package', () => {
+// The manifest lists many packages with versions and dates of their own.
+test('reads the compiler release and its day, and no other package', () => {
   const manifest = [
+    'manifest-version = "2"',
+    'date = "2025-01-03"',
     '[pkg.cargo]',
     'version = "1.90.1 (aaaaaaaaa 2025-01-01)"',
     '[pkg.rustc]',
     'version = "1.90.0 (bbbbbbbbb 2025-01-02)"',
     '[pkg.rustc.target.x86_64-unknown-linux-gnu]',
   ].join('\n');
-  assert.equal(rustVersion(manifest), '1.90.0');
-  assert.throws(() => rustVersion('[pkg.cargo]\nversion = "1.90.1 (a 2025-01-01)"'), /names no rustc release/);
+  assert.deepEqual(rustRelease(manifest), { version: '1.90.0', epoch: Date.UTC(2025, 0, 3) / 1000 });
+});
+
+test('a manifest without the release or the day is refused', () => {
+  assert.throws(() => rustRelease('date = "2025-01-03"\n[pkg.cargo]\nversion = "1.90.1 (a 2025-01-01)"'), /no rustc/);
+  assert.throws(() => rustRelease('[pkg.rustc]\nversion = "1.90.0 (b 2025-01-02)"'), /no date/);
 });
 
 test('the week changes once in seven days', () => {

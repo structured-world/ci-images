@@ -41,6 +41,8 @@ cargo check --target thumbv7em-none-eabihf
 cargo check --target wasm32-unknown-unknown
 cargo llvm-cov nextest --summary-only
 cargo deny --version
+cargo chef prepare --recipe-path recipe.json
+[[ -s recipe.json ]]
 
 # The well-known types come with protoc and need no path of their own.
 cat >sample.proto <<'PROTO'
