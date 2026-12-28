@@ -32,6 +32,11 @@ ARG NEXTEST_VERSION
 ARG DENY_VERSION
 ARG LLVM_COV_VERSION
 ARG CHEF_VERSION
+ARG HACK_VERSION
+ARG AUDIT_VERSION
+ARG CYCLONEDX_VERSION
+ARG ABOUT_VERSION
+ARG WASM_TOOLS_VERSION
 ARG PROTOC_VERSION
 ARG BUF_VERSION
 RUN mkdir -p /opt/rust/bin; \
@@ -46,6 +51,20 @@ RUN mkdir -p /opt/rust/bin; \
     fetch "LukeMathWalker/cargo-chef/releases/download/v${CHEF_VERSION}/cargo-chef-x86_64-unknown-linux-musl.tar.xz" \
         | tar -xJ -C /opt/rust/bin --no-same-owner --strip-components=1 \
             cargo-chef-x86_64-unknown-linux-musl/cargo-chef; \
+    fetch "taiki-e/cargo-hack/releases/download/v${HACK_VERSION}/cargo-hack-x86_64-unknown-linux-musl.tar.gz" \
+        | tar -xz -C /opt/rust/bin --no-same-owner cargo-hack; \
+    fetch "rustsec/rustsec/releases/download/cargo-audit%2Fv${AUDIT_VERSION}/cargo-audit-x86_64-unknown-linux-gnu-v${AUDIT_VERSION}.tgz" \
+        | tar -xz -C /opt/rust/bin --no-same-owner --strip-components=1 \
+            "cargo-audit-x86_64-unknown-linux-gnu-v${AUDIT_VERSION}/cargo-audit"; \
+    fetch "CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-${CYCLONEDX_VERSION}/cargo-cyclonedx-x86_64-unknown-linux-musl.tar.xz" \
+        | tar -xJ -C /opt/rust/bin --no-same-owner --strip-components=1 \
+            cargo-cyclonedx-x86_64-unknown-linux-musl/cargo-cyclonedx; \
+    fetch "EmbarkStudios/cargo-about/releases/download/${ABOUT_VERSION}/cargo-about-${ABOUT_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+        | tar -xz -C /opt/rust/bin --no-same-owner --strip-components=1 \
+            "cargo-about-${ABOUT_VERSION}-x86_64-unknown-linux-musl/cargo-about"; \
+    fetch "bytecodealliance/wasm-tools/releases/download/v${WASM_TOOLS_VERSION}/wasm-tools-${WASM_TOOLS_VERSION}-x86_64-linux.tar.gz" \
+        | tar -xz -C /opt/rust/bin --no-same-owner --strip-components=1 \
+            "wasm-tools-${WASM_TOOLS_VERSION}-x86_64-linux/wasm-tools"; \
     fetch "protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip" >/tmp/protoc.zip; \
     unzip -q /tmp/protoc.zip 'bin/*' 'include/*' -d /opt/rust; \
     fetch "bufbuild/buf/releases/download/v${BUF_VERSION}/buf-Linux-x86_64" >/opt/rust/bin/buf; \
@@ -81,13 +100,15 @@ FROM ${BASE}
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 # System packages, with the fixes the base does not have yet. zstd is what
-# actions/cache packs with; musl-tools compiles the C code of crates for musl.
+# actions/cache packs with; musl-tools compiles the C code of crates for musl;
+# the FIPS build of AWS-LC needs Go, and Clang where GCC does not compile it.
 RUN export DEBIAN_FRONTEND=noninteractive; \
     apt-get update; \
     apt-get upgrade -y; \
     apt-get install -y --no-install-recommends \
-        ca-certificates cmake curl file g++ gcc git jq libc6-dev make mold \
-        musl-tools openssh-client pkgconf procps rsync unzip xz-utils zstd; \
+        binaryen ca-certificates clang cmake curl file g++ gcc git golang-go jq \
+        libc6-dev make mold musl-tools openssh-client pkgconf procps rsync \
+        unzip xz-utils zstd; \
     rm -rf /var/lib/apt/lists/*
 
 # For checks that mean nothing when run as root. Jobs start as root, because

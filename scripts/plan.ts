@@ -76,6 +76,17 @@ export function rustVersion(manifest: string): string {
   return version;
 }
 
+/** The newest version among tags that are `prefix` and a version. */
+export function newestRelease(tags: string[], prefix: string): string {
+  const versions = tags
+    .filter((tag) => tag.startsWith(prefix))
+    .map((tag) => tag.slice(prefix.length))
+    .filter((version) => /^\d+\.\d+\.\d+$/.test(version)); // No pre-releases.
+  const [newest] = latestPatches(versions, 1);
+  if (newest === undefined) throw new Error(`there is no release ${prefix}`);
+  return newest;
+}
+
 function identify(inputs: unknown): string {
   return createHash('sha256').update(JSON.stringify(inputs)).digest('hex');
 }
@@ -86,14 +97,21 @@ async function get(url: string, headers: Record<string, string> = {}): Promise<R
   return response;
 }
 
+async function github(path: string): Promise<unknown> {
+  const token = process.env.GITHUB_TOKEN;
+  const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {};
+  return (await get(`https://api.github.com/repos/${path}`, headers)).json();
+}
+
+/** Version of a package whose repository releases other packages too. */
+async function releaseAmongOthers(repository: string, prefix: string): Promise<string> {
+  const releases = (await github(`${repository}/releases?per_page=100`)) as { tag_name: string }[];
+  return newestRelease(releases.map((entry) => entry.tag_name), prefix);
+}
+
 /** Version of the latest release, whose tag is `prefix` and the version. */
 async function release(repository: string, prefix: string): Promise<string> {
-  const token = process.env.GITHUB_TOKEN;
-  const response = await get(
-    `https://api.github.com/repos/${repository}/releases/latest`,
-    token ? { authorization: `Bearer ${token}` } : {},
-  );
-  const { tag_name: tag } = (await response.json()) as { tag_name: string };
+  const { tag_name: tag } = (await github(`${repository}/releases/latest`)) as { tag_name: string };
   const version = tag.slice(prefix.length);
   if (!tag.startsWith(prefix) || !/^\d+(\.\d+)+$/.test(version)) {
     throw new Error(`${repository}: unexpected tag ${tag}`);
@@ -125,12 +143,17 @@ function published(reference: string): Record<string, string> {
 }
 
 async function plan(force: 'nothing' | 'browsers' | 'everything'): Promise<Plan> {
-  const [manifest, nextest, deny, llvmCov, chef, protoc, buf, npm] = await Promise.all([
+  const [manifest, nextest, deny, llvmCov, chef, hack, audit, cyclonedx, about, wasmTools, protoc, buf, npm] = await Promise.all([
     get('https://static.rust-lang.org/dist/channel-rust-stable.toml').then((response) => response.text()),
     release('nextest-rs/nextest', 'cargo-nextest-'),
     release('EmbarkStudios/cargo-deny', ''),
     release('taiki-e/cargo-llvm-cov', 'v'),
     release('LukeMathWalker/cargo-chef', 'v'),
+    release('taiki-e/cargo-hack', 'v'),
+    releaseAmongOthers('rustsec/rustsec', 'cargo-audit/v'),
+    releaseAmongOthers('CycloneDX/cyclonedx-rust-cargo', 'cargo-cyclonedx-'),
+    release('EmbarkStudios/cargo-about', ''),
+    release('bytecodealliance/wasm-tools', 'v'),
     release('protocolbuffers/protobuf', 'v'),
     release('bufbuild/buf', 'v'),
     get('https://registry.npmjs.org/playwright').then((response) => response.json()),
@@ -142,6 +165,11 @@ async function plan(force: 'nothing' | 'browsers' | 'everything'): Promise<Plan>
     DENY_VERSION: deny,
     LLVM_COV_VERSION: llvmCov,
     CHEF_VERSION: chef,
+    HACK_VERSION: hack,
+    AUDIT_VERSION: audit,
+    CYCLONEDX_VERSION: cyclonedx,
+    ABOUT_VERSION: about,
+    WASM_TOOLS_VERSION: wasmTools,
     PROTOC_VERSION: protoc,
     BUF_VERSION: buf,
   };
