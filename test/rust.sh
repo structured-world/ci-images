@@ -37,6 +37,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo nextest run
 cargo test --doc
+cargo nextest run --target x86_64-unknown-linux-musl
 cargo check --target thumbv7em-none-eabihf
 cargo check --target wasm32-unknown-unknown
 cargo llvm-cov nextest --summary-only
@@ -60,6 +61,34 @@ buf --version
 echo 'int main(void) { return 0; }' >main.c
 cc -fuse-ld=mold main.c -o main
 ./main
+
+# Cargo links with mold without being told to; a linker leaves its name in the
+# binary.
+cargo new --bin --vcs none linked
+for target in x86_64-unknown-linux-gnu x86_64-unknown-linux-musl; do
+    cargo build --manifest-path linked/Cargo.toml --target "$target" --target-dir linked/target
+    "linked/target/$target/debug/linked"
+    readelf --string-dump=.comment "linked/target/$target/debug/linked" | grep -i mold
+done
+
+# A static Rust binary with C code in it, compiled as the build scripts of
+# crates do it.
+echo 'int answer(void) { return 42; }' >answer.c
+musl-gcc -c answer.c -o answer.o
+ar rcs libanswer.a answer.o
+cat >static.rs <<'RUST'
+#[link(name = "answer", kind = "static")]
+unsafe extern "C" {
+    safe fn answer() -> i32;
+}
+
+fn main() {
+    assert_eq!(answer(), 42);
+}
+RUST
+rustc --edition 2024 --target x86_64-unknown-linux-musl -L . static.rs
+./static
+[[ "$(file static)" == *static* && "$(file static)" != *"dynamically linked"* ]]
 
 for tool in cmake g++ git jq make pkgconf rsync unzip xz zstd; do
     command -v "$tool" >/dev/null || { echo "missing: $tool" >&2; exit 1; }
