@@ -13,6 +13,7 @@ Both have:
 - stable Rust with Clippy, rustfmt and the LLVM tools, and the targets
   `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`;
 - cargo-nextest, cargo-deny, cargo-llvm-cov and cargo-chef;
+- the newest [release-plz of our fork](#release-plz);
 - protoc with the well-known types, and buf;
 - gcc, g++, cmake, make, mold, pkgconf, git, jq, rsync and zstd.
 

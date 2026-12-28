@@ -11,6 +11,8 @@ cd "$(dirname "$0")/.."
 field() { jq -r "$1" <<<"$image"; }
 
 mapfile -t options < <(field '.args | to_entries[] | "--build-arg", "\(.key)=\(.value)"')
+# A machine may keep an older image under the same tag.
+docker pull --quiet "$(field .args.BASE)"
 if [[ -n "$toolchain" ]]; then
     docker image inspect "$toolchain" >/dev/null 2>&1 || docker pull --quiet "$toolchain"
     options+=(--build-arg "TOOLCHAIN=$toolchain")

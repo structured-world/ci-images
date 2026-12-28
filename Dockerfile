@@ -55,6 +55,12 @@ RUN mkdir -p /opt/rust/bin; \
 
 FROM ${TOOLCHAIN} AS toolchain
 
+# COPY makes the directories above its destination anew, with the time of the
+# build in them, and the layer would differ every time. Copied as contents of
+# a directory, /opt keeps the time it has in the source.
+FROM ${BASE} AS layer
+RUN --mount=from=toolchain,source=/opt,target=/from mkdir /layer && cp -a /from /layer/opt
+
 FROM ${BASE}
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
@@ -76,6 +82,8 @@ ENV RUSTUP_HOME=/opt/rust/rustup \
     CARGO_HOME=/opt/rust/cargo \
     PATH=/opt/rust/cargo/bin:/opt/rust/bin:$PATH
 
+COPY --from=ghcr.io/structured-world/release-plz /usr/local/bin/release-plz /usr/local/bin/
+
 # Linked, the layer does not depend on those below it. It stays the last one:
 # scripts/build.sh compares it with the layer it was copied from.
-COPY --link --from=toolchain /opt/rust /opt/rust
+COPY --link --from=layer /layer/ /

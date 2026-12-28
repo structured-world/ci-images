@@ -10,6 +10,7 @@ playwright="${2:-}"
 root=$(cd "$(dirname "$0")/.." && pwd)
 
 docker run --rm --network none --user ci -v "$root/test:/test:ro" "$image" bash /test/rust.sh
+docker run --rm --network none --user ci -v "$root/release-plz/test.sh:/test.sh:ro" "$image" bash /test.sh
 
 [[ -n "$playwright" ]] || exit 0
 work=$(mktemp -d)

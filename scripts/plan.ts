@@ -10,8 +10,10 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const REGISTRY = 'ghcr.io/structured-world';
-const UBUNTU = 'ubuntu:26.04';
+/** The current long-term release, which is what Playwright builds on too. */
+const UBUNTU = 'ubuntu:latest';
 const PLAYWRIGHT = 'mcr.microsoft.com/playwright';
+const RELEASE_PLZ = `${REGISTRY}/release-plz:latest`;
 
 /** Label of a published image that identifies what it was built from. */
 export const INPUTS_LABEL = 'world.structured.ci-images.inputs';
@@ -70,14 +72,11 @@ export function week(now: Date): number {
   return Math.floor(now.getTime() / (7 * 24 * 3600 * 1000));
 }
 
-/** The release that the manifest of the stable channel names, and its day. */
-export function rustRelease(manifest: string): { version: string; epoch: number } {
+/** The release that the manifest of the stable channel names. */
+export function rustVersion(manifest: string): string {
   const version = /^\[pkg\.rustc\]\nversion = "(\d+\.\d+\.\d+) /m.exec(manifest)?.[1];
-  const date = /^date = "(\d{4}-\d{2}-\d{2})"$/m.exec(manifest)?.[1];
-  if (version === undefined || date === undefined) {
-    throw new Error('the channel manifest names no rustc release or no date');
-  }
-  return { version, epoch: Date.parse(date) / 1000 };
+  if (version === undefined) throw new Error('the channel manifest names no rustc release');
+  return version;
 }
 
 function identify(inputs: unknown): string {
@@ -113,6 +112,11 @@ function inspect(reference: string, format: string): string {
   }).trim();
 }
 
+/** What a tag names now: the same tag gets new contents. */
+function digest(reference: string): string {
+  return inspect(reference, '{{.Manifest.Digest}}');
+}
+
 /** Labels of the published image; none if it does not exist. */
 function published(reference: string): Record<string, string> {
   let image: string;
@@ -139,11 +143,8 @@ async function plan(all: boolean): Promise<Plan> {
     release('bufbuild/buf', 'v'),
     get('https://registry.npmjs.org/playwright').then((response) => response.json()),
   ]);
-  const { version: rust, epoch } = rustRelease(manifest);
+  const rust = rustVersion(manifest);
   const tools = {
-    // The time the builder gives to directories it creates for the toolchain
-    // layer: with the time of the build, no two copies would be the same.
-    SOURCE_DATE_EPOCH: String(epoch),
     RUST_VERSION: rust,
     NEXTEST_VERSION: nextest,
     DENY_VERSION: deny,
@@ -154,10 +155,12 @@ async function plan(all: boolean): Promise<Plan> {
   };
   const recipe = readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8');
   const toolchain = identify([tools, recipe]);
+  const releasePlz = digest(RELEASE_PLZ);
 
   const image = (name: string, base: string, tags: string[], playwright: string): Image => {
-    const args = { BASE: `${base}@${inspect(base, '{{.Manifest.Digest}}')}`, ...tools };
-    return { name, tags, args, playwright, toolchain, inputs: identify([args, recipe, week(new Date())]) };
+    const args = { BASE: base, ...tools };
+    const inputs = identify([args, digest(base), releasePlz, recipe, week(new Date())]);
+    return { name, tags, args, playwright, toolchain, inputs };
   };
   const releases = latestPatches(Object.keys((npm as { versions: object }).versions), PLAYWRIGHT_MINORS);
   const plain = image(`${REGISTRY}/rust-ci`, UBUNTU, ['stable', rust], '');
@@ -175,11 +178,7 @@ async function plan(all: boolean): Promise<Plan> {
     browsers: browsers.filter(
       ({ name, tags, inputs }) => all || published(`${name}:${tags[0]}`)[INPUTS_LABEL] !== inputs,
     ),
-    // The tag may move before the build reads it; the digest does not.
-    toolchain:
-      labels[TOOLCHAIN_LABEL] === toolchain
-        ? `${plain.name}@${inspect(`${plain.name}:${plain.tags[0]}`, '{{.Manifest.Digest}}')}`
-        : '',
+    toolchain: labels[TOOLCHAIN_LABEL] === toolchain ? `${plain.name}:${plain.tags[0]}` : '',
   };
 }
 
