@@ -46,6 +46,39 @@ ordinary account, `ci`:
           runuser -u ci -- env HOME=/home/ci cargo nextest run --workspace
 ```
 
+## release-plz
+
+`ghcr.io/structured-world/release-plz` is a ready build of
+[our fork of release-plz](https://github.com/structured-world/release-plz): one
+static binary, `/usr/local/bin/release-plz`, for any `linux/amd64` host. Git
+and Cargo are the host's.
+
+The tag is the full commit of the fork. New commits of its main branch are
+built every three hours, and a published commit is never built again.
+
+In GitHub Actions, on any runner and without Docker:
+
+```yaml
+      - uses: structured-world/ci-images/release-plz@main
+        with:
+          revision: <full commit>
+      - run: release-plz update
+```
+
+In any other shell job:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/structured-world/ci-images/main/release-plz/install.sh
+bash install.sh <full commit> "$PWD/bin"
+```
+
+Both print the digest of the image. Give that digest (`sha256:...`) instead of
+the commit to accept those exact bytes and nothing else. In a Dockerfile:
+
+```dockerfile
+COPY --from=ghcr.io/structured-world/release-plz:<commit> /usr/local/bin/release-plz /usr/local/bin/
+```
+
 ## Updates
 
 Every three hours a workflow compares what the published images were built from
