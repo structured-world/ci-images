@@ -40,7 +40,7 @@ jobs:
       toolchain: ${{ steps.plan.outputs.toolchain }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Checks of the plan itself
@@ -121,7 +121,7 @@ jobs:
       TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - uses: actions/download-artifact@v8
