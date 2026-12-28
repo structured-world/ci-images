@@ -128,12 +128,14 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
-          docker tag candidate "$IMAGE:$REVISION"
-          docker push "$IMAGE:$REVISION"
-          # The other images follow this tag; an older commit does not take it.
-          [[ "$HEAD" == true ]] || exit 0
-          docker tag candidate "$IMAGE:latest"
-          docker push "$IMAGE:latest"
+          # The tag of the commit goes last: it is what says that nothing is left
+          # to publish. An older commit does not become the latest build.
+          tags=("$REVISION")
+          [[ "$HEAD" != true ]] || tags=(latest "$REVISION")
+          for tag in "${tags[@]}"; do
+            docker tag candidate "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done
 
   install:
     name: Install the published binary
@@ -146,3 +148,16 @@ jobs:
         with:
           revision: ${{ needs.plan.outputs.revision }}
       - run: release-plz --version
+
+  # GitHub turns the schedule of a public repository off after sixty days
+  # without a commit, and new commits of the fork would silently stay unbuilt.
+  stay-scheduled:
+    name: Keep the release-plz schedule on
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/release-plz.yml/enable"
