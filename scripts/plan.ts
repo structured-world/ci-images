@@ -158,7 +158,7 @@ function published(reference: string): Record<string, string> {
 }
 
 async function plan(force: 'nothing' | 'browsers' | 'everything'): Promise<Plan> {
-  const [manifest, nextest, deny, llvmCov, chef, hack, audit, cyclonedx, about, wasmTools, protoc, buf, npm] = await Promise.all([
+  const [manifest, nextest, deny, llvmCov, chef, hack, audit, cyclonedx, about, wasmTools, sccache, protoc, buf, npm] =await Promise.all([
     get('https://static.rust-lang.org/dist/channel-rust-stable.toml').then((response) => response.text()),
     release('nextest-rs/nextest', 'cargo-nextest-'),
     release('EmbarkStudios/cargo-deny', ''),
@@ -169,6 +169,7 @@ async function plan(force: 'nothing' | 'browsers' | 'everything'): Promise<Plan>
     releaseAmongOthers('CycloneDX/cyclonedx-rust-cargo', 'cargo-cyclonedx-'),
     release('EmbarkStudios/cargo-about', ''),
     release('bytecodealliance/wasm-tools', 'v'),
+    release('mozilla/sccache', 'v'),
     release('protocolbuffers/protobuf', 'v'),
     release('bufbuild/buf', 'v'),
     get('https://registry.npmjs.org/playwright').then((response) => response.json()),
@@ -185,6 +186,7 @@ async function plan(force: 'nothing' | 'browsers' | 'everything'): Promise<Plan>
     CYCLONEDX_VERSION: cyclonedx,
     ABOUT_VERSION: about,
     WASM_TOOLS_VERSION: wasmTools,
+    SCCACHE_VERSION: sccache,
     PROTOC_VERSION: protoc,
     BUF_VERSION: buf,
   };

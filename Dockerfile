@@ -37,6 +37,7 @@ ARG AUDIT_VERSION
 ARG CYCLONEDX_VERSION
 ARG ABOUT_VERSION
 ARG WASM_TOOLS_VERSION
+ARG SCCACHE_VERSION
 ARG PROTOC_VERSION
 ARG BUF_VERSION
 RUN mkdir -p /opt/rust/bin; \
@@ -68,6 +69,9 @@ RUN mkdir -p /opt/rust/bin; \
     fetch "bytecodealliance/wasm-tools/releases/download/v${WASM_TOOLS_VERSION}/wasm-tools-${WASM_TOOLS_VERSION}-$machine-linux.tar.gz" \
         | tar -xz -C /opt/rust/bin --no-same-owner --strip-components=1 \
             "wasm-tools-${WASM_TOOLS_VERSION}-$machine-linux/wasm-tools"; \
+    fetch "mozilla/sccache/releases/download/v${SCCACHE_VERSION}/sccache-v${SCCACHE_VERSION}-$musl.tar.gz" \
+        | tar -xz -C /opt/rust/bin --no-same-owner --strip-components=1 \
+            "sccache-v${SCCACHE_VERSION}-$musl/sccache"; \
     fetch "protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-${machine/aarch64/aarch_64}.zip" >/tmp/protoc.zip; \
     unzip -q /tmp/protoc.zip 'bin/*' 'include/*' -d /opt/rust; \
     fetch "bufbuild/buf/releases/download/v${BUF_VERSION}/buf-Linux-$machine" >/opt/rust/bin/buf; \
