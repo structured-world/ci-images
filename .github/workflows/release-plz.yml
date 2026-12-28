@@ -62,11 +62,12 @@ jobs:
             jq -e '.errors[0].code == "DENIED"' <<<"$answer" # No such package yet.
             published=false
           else
-            status=$(curl -sS --retry 5 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" \
-              -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+            status=$(curl -sS --retry 5 -o manifest -w '%{http_code}' -H "Authorization: Bearer $token" \
+              -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
               "https://ghcr.io/v2/$path/manifests/$revision")
             case "$status" in
-              200) published=true ;;
+              # What was published for one architecture still lacks the other.
+              200) published=$(jq '[.manifests[]?.platform.architecture] | contains(["amd64", "arm64"])' manifest) ;;
               404) published=false ;;
               *) echo "the registry answered $status" >&2; exit 1 ;;
             esac
@@ -75,16 +76,23 @@ jobs:
           printf '%s\n' "revision=$revision" "published=$published" "head=$head" >>"$GITHUB_OUTPUT"
 
   build:
-    name: Build and check
+    name: Build and check (${{ matrix.architecture }})
     needs: plan
     if: github.event_name == 'pull_request' || needs.plan.outputs.published == 'false'
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-latest
+          - architecture: arm64
+            runner: ubuntu-26.04-arm # GitHub has no `latest` for arm64.
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
     env:
       REVISION: ${{ needs.plan.outputs.revision }}
-      HEAD: ${{ needs.plan.outputs.head }}
+      ARCHITECTURE: ${{ matrix.architecture }}
     steps:
       - uses: actions/checkout@v7
       - name: Build
@@ -103,15 +111,19 @@ jobs:
           docker run --detach --name registry --publish 127.0.0.1:5000:5000 registry:3
           curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:5000/v2/
           local=127.0.0.1:5000/structured-world/release-plz
-          docker tag candidate "$local:$REVISION"
-          docker push "$local:$REVISION"
-          docker tag candidate "$local:latest"
-          docker push "$local:latest"
+          docker tag candidate "$local:$ARCHITECTURE"
+          docker push "$local:$ARCHITECTURE"
+          docker buildx imagetools create --tag "$local:$REVISION" --tag "$local:latest" "$local:$ARCHITECTURE"
+          docker buildx imagetools inspect --raw "$local:$REVISION" |
+            jq -e --arg own "$ARCHITECTURE" '[.manifests[].platform.architecture] == [$own]'
           export RELEASE_PLZ_REGISTRY=http://127.0.0.1:5000
           release-plz/install.sh "$REVISION" "$RUNNER_TEMP/by-commit" | tee installed
           digest=$(sed 's/.*image //' installed)
           release-plz/install.sh "$digest" "$RUNNER_TEMP/by-digest"
           release-plz/install.sh latest "$RUNNER_TEMP/latest"
+          single=$(docker buildx imagetools inspect --raw "$local:$ARCHITECTURE" | sha256sum)
+          release-plz/install.sh "sha256:${single%% *}" "$RUNNER_TEMP/by-image"
+          cmp "$RUNNER_TEMP/by-commit/release-plz" "$RUNNER_TEMP/by-image/release-plz"
           cmp "$RUNNER_TEMP/by-commit/release-plz" "$RUNNER_TEMP/by-digest/release-plz"
           cmp "$RUNNER_TEMP/by-commit/release-plz" "$RUNNER_TEMP/latest/release-plz"
           if release-plz/install.sh "sha256:$(printf '0%.0s' {1..64})" "$RUNNER_TEMP/unknown"; then exit 1; fi
@@ -122,26 +134,45 @@ jobs:
             docker run --rm --network none -v "$PWD/release-plz/test.sh:/test.sh:ro" \
               -v "$RUNNER_TEMP/by-digest/release-plz:/usr/local/bin/release-plz:ro" "$system" bash /test.sh
           done
-      - name: Publish
+      - name: Hand the image over for publication
         if: github.event_name != 'pull_request'
         env:
           TOKEN: ${{ github.token }}
         run: |
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          docker tag candidate "$IMAGE:$REVISION-$ARCHITECTURE"
+          docker push "$IMAGE:$REVISION-$ARCHITECTURE"
+
+  publish:
+    name: Publish for both architectures
+    needs: [plan, build]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    env:
+      REVISION: ${{ needs.plan.outputs.revision }}
+      HEAD: ${{ needs.plan.outputs.head }}
+      TOKEN: ${{ github.token }}
+    steps:
+      - run: |
           docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
           # The tag of the commit goes last: it is what says that nothing is left
           # to publish. An older commit does not become the latest build.
           tags=("$REVISION")
           [[ "$HEAD" != true ]] || tags=(latest "$REVISION")
           for tag in "${tags[@]}"; do
-            docker tag candidate "$IMAGE:$tag"
-            docker push "$IMAGE:$tag"
+            docker buildx imagetools create --tag "$IMAGE:$tag" "$IMAGE:$REVISION-amd64" "$IMAGE:$REVISION-arm64"
           done
 
   install:
-    name: Install the published binary
-    needs: [plan, build]
+    name: Install the published binary (${{ matrix.runner }})
+    needs: [plan, publish]
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./release-plz
