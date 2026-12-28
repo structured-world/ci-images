@@ -54,7 +54,8 @@ static binary, `/usr/local/bin/release-plz`, for any `linux/amd64` host. Git
 and Cargo are the host's.
 
 The tag is the full commit of the fork. New commits of its main branch are
-built every three hours, and a published commit is never built again.
+built every three hours, and a published commit is never built again. `latest`
+is the newest of them.
 
 In GitHub Actions, on any runner and without Docker:
 

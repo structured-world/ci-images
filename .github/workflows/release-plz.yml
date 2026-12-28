@@ -31,6 +31,7 @@ jobs:
     outputs:
       revision: ${{ steps.plan.outputs.revision }}
       published: ${{ steps.plan.outputs.published }}
+      head: ${{ steps.plan.outputs.head }}
     steps:
       - uses: actions/checkout@v7
       - run: shellcheck release-plz/*.sh
@@ -45,7 +46,12 @@ jobs:
           [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
           # GitHub serves the commits of every fork under the name of this one,
           # so a commit is ours only if our main branch contains it.
-          [[ "$(gh api "$fork/compare/$revision...main" --jq .status)" =~ ^(ahead|identical)$ ]]
+          position=$(gh api "$fork/compare/$revision...main" --jq .status)
+          case "$position" in
+            identical) head=true ;;
+            ahead) head=false ;;
+            *) echo "the main branch does not contain $revision" >&2; exit 1 ;;
+          esac
 
           # A published commit is never replaced. An answer other than "it is
           # there" and "it is not" must not pass for either of them.
@@ -66,7 +72,7 @@ jobs:
             esac
           fi
           echo "$revision, published: $published"
-          printf '%s\n' "revision=$revision" "published=$published" >>"$GITHUB_OUTPUT"
+          printf '%s\n' "revision=$revision" "published=$published" "head=$head" >>"$GITHUB_OUTPUT"
 
   build:
     name: Build and check
@@ -78,6 +84,7 @@ jobs:
       packages: write
     env:
       REVISION: ${{ needs.plan.outputs.revision }}
+      HEAD: ${{ needs.plan.outputs.head }}
     steps:
       - uses: actions/checkout@v7
       - name: Build
@@ -119,6 +126,10 @@ jobs:
           docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
           docker tag candidate "$IMAGE:$REVISION"
           docker push "$IMAGE:$REVISION"
+          # The other images follow this tag; an older commit does not take it.
+          [[ "$HEAD" == true ]] || exit 0
+          docker tag candidate "$IMAGE:latest"
+          docker push "$IMAGE:latest"
 
   install:
     name: Install the published binary
