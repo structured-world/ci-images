@@ -10,10 +10,14 @@ on:
     - cron: '17 */3 * * *'
   workflow_dispatch:
     inputs:
-      all:
-        description: Rebuild every image, changed or not
-        type: boolean
-        default: false
+      rebuild:
+        description: What to rebuild
+        type: choice
+        options:
+          - out of date
+          - images with Playwright
+          - every image
+        default: images with Playwright
 
 # Two runs publishing at once could leave the older image under a tag.
 concurrency:
@@ -48,11 +52,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           # A pull request builds everything: its change may be to the recipe.
-          EVERY: ${{ github.event_name == 'pull_request' || inputs.all }}
+          REBUILD: ${{ github.event_name == 'pull_request' && 'every image' || inputs.rebuild }}
         run: |
           docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
-          options=()
-          [[ "$EVERY" != true ]] || options+=(--all)
+          case "$REBUILD" in
+            'every image') options=(--all) ;;
+            'images with Playwright') options=(--playwright) ;;
+            *) options=() ;;
+          esac
           plan=$(node scripts/plan.ts "${options[@]}")
           jq . <<<"$plan"
           jq -r '"rust=\(.rust | tojson)", "browsers=\(.browsers | tojson)", "toolchain=\(.toolchain)"' \

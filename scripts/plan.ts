@@ -1,8 +1,10 @@
-// Decides which images to build: those whose inputs differ from what the
-// published image was built from. Prints the plan the build jobs follow.
+// Decides which images to build and prints the plan the build jobs follow. A
+// release of stable Rust is what puts every image out of date: the build then
+// takes the current system, packages, tools and browsers along.
 //
-//   node scripts/plan.ts         images that are out of date
-//   node scripts/plan.ts --all   every image
+//   node scripts/plan.ts                images that are out of date
+//   node scripts/plan.ts --playwright   the images with browsers, in any case
+//   node scripts/plan.ts --all          every image, in any case
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -13,18 +15,17 @@ const REGISTRY = 'ghcr.io/structured-world';
 /** The current long-term release, which is what Playwright builds on too. */
 const UBUNTU = 'ubuntu:latest';
 const PLAYWRIGHT = 'mcr.microsoft.com/playwright';
-const RELEASE_PLZ = `${REGISTRY}/release-plz:latest`;
 
-/** Label of a published image that identifies what it was built from. */
+/** Label of a published image that identifies its Rust release and recipe. */
 export const INPUTS_LABEL = 'world.structured.ci-images.inputs';
 
 /** Label that identifies what the toolchain layer of an image was built from. */
 export const TOOLCHAIN_LABEL = 'world.structured.ci-images.toolchain';
 
 /**
- * How many Playwright minor releases are kept up to date. A project needs the
- * image of exactly the release it has locked, and moves to a new one later
- * than it appears.
+ * How many Playwright minor releases have an image. A project needs the image
+ * of exactly the release it has locked, and moves to a new one later than it
+ * appears. A release that has no image yet gets one without waiting for Rust.
  */
 const PLAYWRIGHT_MINORS = 3;
 
@@ -45,8 +46,9 @@ export interface Plan {
   /** The images with browsers that are out of date. */
   browsers: Image[];
   /**
-   * Published image whose toolchain layer is current, or empty. The layer is
-   * taken from there, so that an update of system packages leaves it as it is.
+   * Published image to take the toolchain layer from, or empty if the layer
+   * is to be built. All images share the layer, so while the image with Rust
+   * stays, so does its layer.
    */
   toolchain: string;
 }
@@ -65,11 +67,6 @@ export function latestPatches(versions: string[], count: number): string[] {
     .sort((a, b) => b[0] - a[0] || b[1] - a[1])
     .slice(0, count)
     .map((version) => version.join('.'));
-}
-
-/** Number of whole weeks since the epoch: system packages have no one version. */
-export function week(now: Date): number {
-  return Math.floor(now.getTime() / (7 * 24 * 3600 * 1000));
 }
 
 /** The release that the manifest of the stable channel names. */
@@ -112,11 +109,6 @@ function inspect(reference: string, format: string): string {
   }).trim();
 }
 
-/** What a tag names now: the same tag gets new contents. */
-function digest(reference: string): string {
-  return inspect(reference, '{{.Manifest.Digest}}');
-}
-
 /** Labels of the published image; none if it does not exist. */
 function published(reference: string): Record<string, string> {
   let image: string;
@@ -132,7 +124,7 @@ function published(reference: string): Record<string, string> {
   return (JSON.parse(image) as { config?: { Labels?: Record<string, string> } }).config?.Labels ?? {};
 }
 
-async function plan(all: boolean): Promise<Plan> {
+async function plan(force: 'nothing' | 'browsers' | 'everything'): Promise<Plan> {
   const [manifest, nextest, deny, llvmCov, chef, protoc, buf, npm] = await Promise.all([
     get('https://static.rust-lang.org/dist/channel-rust-stable.toml').then((response) => response.text()),
     release('nextest-rs/nextest', 'cargo-nextest-'),
@@ -155,12 +147,10 @@ async function plan(all: boolean): Promise<Plan> {
   };
   const recipe = readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8');
   const toolchain = identify([tools, recipe]);
-  const releasePlz = digest(RELEASE_PLZ);
+  const inputs = identify([rust, recipe]);
 
   const image = (name: string, base: string, tags: string[], playwright: string): Image => {
-    const args = { BASE: base, ...tools };
-    const inputs = identify([args, digest(base), releasePlz, recipe, week(new Date())]);
-    return { name, tags, args, playwright, toolchain, inputs };
+    return { name, tags, args: { BASE: base, ...tools }, playwright, toolchain, inputs };
   };
   const releases = latestPatches(Object.keys((npm as { versions: object }).versions), PLAYWRIGHT_MINORS);
   const plain = image(`${REGISTRY}/rust-ci`, UBUNTU, ['stable', rust], '');
@@ -173,15 +163,21 @@ async function plan(all: boolean): Promise<Plan> {
     ),
   );
   const labels = published(`${plain.name}:${plain.tags[0]}`);
+  const rebuildRust = force === 'everything' || labels[INPUTS_LABEL] !== inputs;
   return {
-    rust: all || labels[INPUTS_LABEL] !== plain.inputs ? plain : null,
+    rust: rebuildRust ? plain : null,
     browsers: browsers.filter(
-      ({ name, tags, inputs }) => all || published(`${name}:${tags[0]}`)[INPUTS_LABEL] !== inputs,
+      ({ name, tags }) => force !== 'nothing' || published(`${name}:${tags[0]}`)[INPUTS_LABEL] !== inputs,
     ),
-    toolchain: labels[TOOLCHAIN_LABEL] === toolchain ? `${plain.name}:${plain.tags[0]}` : '',
+    toolchain: !rebuildRust || labels[TOOLCHAIN_LABEL] === toolchain ? `${plain.name}:${plain.tags[0]}` : '',
   };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  console.log(JSON.stringify(await plan(process.argv.includes('--all'))));
+  const force = process.argv.includes('--all')
+    ? 'everything'
+    : process.argv.includes('--playwright')
+      ? 'browsers'
+      : 'nothing';
+  console.log(JSON.stringify(await plan(force)));
 }

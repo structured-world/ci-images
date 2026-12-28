@@ -18,8 +18,8 @@ Both have:
 - gcc, g++, cmake, make, mold, pkgconf, git, jq, rsync and zstd.
 
 Rust and these tools are in `/opt/rust`, in one layer that is the same in every
-image: a runner that uses several of them downloads it once, and again only
-when Rust or a tool has a new release.
+image: a runner that uses several of them downloads it once per Rust
+release.
 
 The images are for `linux/amd64`.
 
@@ -88,17 +88,18 @@ script, the tag in a Dockerfile.
 
 ## Updates
 
-Every three hours a workflow compares what the published images were built from
-with the current releases. An image is rebuilt when any of these is new:
+Nobody has to start them. Every three hours a workflow looks for a new release
+of stable Rust, and when there is one, rebuilds every image with what is
+current at that moment: Rust, Ubuntu and its packages, the tools, release-plz
+and the browsers of Playwright.
 
-- stable Rust;
-- Playwright, and the browsers that come with it;
-- the base system image;
-- a tool from the list above.
+The browser image exists for the newest patch of the last three Playwright
+minor releases. A new Playwright release gets its image within the same three
+hours, without waiting for Rust.
 
-Each image is also rebuilt at least weekly, for the updates of system packages.
-The browser image is kept up to date for the newest patch of the last three
-Playwright minor releases.
+To rebuild by hand, run the
+[Images workflow](https://github.com/structured-world/ci-images/actions/workflows/images.yml)
+and choose the images with Playwright or every image.
 
 An image is published only after it has formatted, linted, built and tested a
 Rust project, and started every browser, with no network.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { latestPatches, rustVersion, week } from './plan.ts';
+import { latestPatches, rustVersion } from './plan.ts';
 
 // Versions sort as numbers, not as text, and pre-releases are never built.
 test('keeps the newest patch of each of the last minor releases', () => {
@@ -23,11 +23,4 @@ test('reads the compiler release and no other package', () => {
   ].join('\n');
   assert.equal(rustVersion(manifest), '1.90.0');
   assert.throws(() => rustVersion('[pkg.cargo]\nversion = "1.90.1 (a 2025-01-01)"'), /names no rustc release/);
-});
-
-test('the week changes once in seven days', () => {
-  const start = new Date('2026-01-01T00:00:00Z');
-  const days = Array.from({ length: 15 }, (_, day) => week(new Date(start.getTime() + day * 86_400_000)));
-  assert.equal(new Set(days).size, 3);
-  assert.equal(week(start), week(new Date('2026-01-01T23:59:59Z')));
 });

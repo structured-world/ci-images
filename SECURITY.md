@@ -12,7 +12,8 @@ not in a public issue.
 You will get an answer within a few days.
 
 A vulnerability in a packaged tool or system library is fixed upstream; the
-images are rebuilt with new releases automatically, and at least weekly.
+images take the fixes with the next release of stable Rust, or when rebuilt by
+hand if a fix cannot wait.
 
 ## Supported versions
 
