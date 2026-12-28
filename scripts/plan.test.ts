@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { latestPatches, rustVersion } from './plan.ts';
+import { latestPatches, newestRelease, rustVersion } from './plan.ts';
+
+// The latest release of a repository with several packages may be of another
+// one, and an old line may get a patch after a newer release.
+test('finds the newest release of one package among those of others', () => {
+  const tags = ['platforms/v4.5.0', 'cargo-audit/v0.9.12', 'cargo-audit/v0.23.0', 'cargo-audit/v0.24.0-rc.1'];
+  assert.equal(newestRelease(tags, 'cargo-audit/v'), '0.23.0');
+  assert.throws(() => newestRelease(tags, 'cargo-deny/v'), /no release cargo-deny\/v/);
+});
 
 // Versions sort as numbers, not as text, and pre-releases are never built.
 test('keeps the newest patch of each of the last minor releases', () => {

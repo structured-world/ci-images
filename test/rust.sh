@@ -90,6 +90,28 @@ rustc --edition 2024 --target x86_64-unknown-linux-musl -L . static.rs
 ./static
 [[ "$(file static)" == *static* && "$(file static)" != *"dynamically linked"* ]]
 
+clang main.c -o main-clang
+./main-clang
+cat >main.go <<'GO'
+package main
+
+func main() {}
+GO
+go run main.go
+
+# The first tools read a project or its lock file, the others a WebAssembly
+# module.
+cargo hack check --each-feature
+cargo cyclonedx --format json
+[[ -s sample.cdx.json ]]
+cargo about init
+[[ -s about.toml ]]
+cargo audit --version
+echo '(module (func (export "answer") (result i32) i32.const 42))' >module.wat
+wasm-tools parse module.wat -o module.wasm
+wasm-opt -O module.wasm -o optimised.wasm
+wasm-tools validate optimised.wasm
+
 for tool in cmake g++ git jq make pkgconf rsync unzip xz zstd; do
     command -v "$tool" >/dev/null || { echo "missing: $tool" >&2; exit 1; }
 done

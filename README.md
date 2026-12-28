@@ -13,11 +13,18 @@ Both have:
 - stable Rust with Clippy, rustfmt and the LLVM tools. It builds for glibc, and
   with `--target x86_64-unknown-linux-musl` static binaries; there are also the
   targets `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`;
-- cargo-nextest, cargo-deny, cargo-llvm-cov and cargo-chef;
+- cargo-nextest, cargo-deny, cargo-llvm-cov, cargo-chef, cargo-hack,
+  cargo-audit, cargo-cyclonedx and cargo-about;
+- wasm-tools, and Binaryen with wasm-opt;
 - the newest [release-plz of our fork](#release-plz);
 - protoc with the well-known types, and buf;
 - mold, which Cargo links with for glibc and musl; nothing has to be set up;
-- gcc, g++, musl-gcc, cmake, make, pkgconf, git, jq, rsync and zstd.
+- gcc, g++, musl-gcc, Clang, Go, cmake, make, pkgconf, git, jq, rsync and zstd.
+
+wasm-bindgen-cli is not there: it has to be of the version of the
+`wasm-bindgen` crate that the project has locked. Its
+[releases](https://github.com/wasm-bindgen/wasm-bindgen/releases) have ready
+binaries.
 
 Rust and these tools are in `/opt/rust`, in one layer that is the same in every
 image: a runner that uses several of them downloads it once per Rust
