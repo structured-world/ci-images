@@ -124,6 +124,16 @@ RUN export DEBIAN_FRONTEND=noninteractive; \
 # the actions that check a repository out write where only root may.
 RUN useradd --create-home ci
 
+# Only for a base with Node, whose own Yarn is the classic one. Both packages
+# install the same commands, so the classic one goes first.
+ARG YARN_VERSION=
+RUN if [[ -n "$YARN_VERSION" ]]; then \
+        export npm_config_cache=/tmp/npm; \
+        npm uninstall --global yarn; \
+        npm install --global "@yarnpkg/cli-dist@${YARN_VERSION}"; \
+        rm -rf /tmp/npm; \
+    fi
+
 ENV RUSTUP_HOME=/opt/rust/rustup \
     CARGO_HOME=/opt/rust/cargo \
     PATH=/opt/rust/cargo/bin:/opt/rust/bin:$PATH
