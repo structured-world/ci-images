@@ -108,6 +108,14 @@ jobs:
       - name: Hand the image over for publication
         if: github.event_name != 'pull_request'
         run: scripts/hand-over.sh "$IMAGE" "${{ matrix.architecture }}"
+      - name: Build and check the image with Miri
+        run: |
+          docker tag candidate rust-ci-base
+          docker build --tag candidate --provenance=false --build-arg BASE=rust-ci-base miri
+          docker run --rm --network none --user ci -v "$PWD/test:/test:ro" candidate bash /test/miri.sh
+      - name: Hand the image with Miri over for publication
+        if: github.event_name != 'pull_request'
+        run: scripts/hand-over.sh "$(jq -c '.tags = ["miri"]' <<<"$IMAGE")" "${{ matrix.architecture }}"
 
   publish-rust:
     name: Publish rust-ci
@@ -122,6 +130,8 @@ jobs:
       TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
+      # Before the image the plan looks at, so that a failure here is repeated.
+      - run: scripts/publish.sh "$(jq -c '.tags = ["miri"]' <<<"$IMAGE")"
       - run: scripts/publish.sh "$IMAGE"
 
   browsers:
