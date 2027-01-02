@@ -158,13 +158,14 @@ function published(reference: string): Record<string, string> {
 }
 
 async function plan(force: 'nothing' | 'browsers' | 'everything'): Promise<Plan> {
-  const [manifest, nextest, deny, llvmCov, chef, hack, audit, cyclonedx, about, wasmTools, sccache, protoc, buf, npm] =await Promise.all([
+  const [manifest, nextest, deny, llvmCov, chef, hack, hakari, audit, cyclonedx, about, wasmTools, sccache, protoc, buf, npm] =await Promise.all([
     get('https://static.rust-lang.org/dist/channel-rust-stable.toml').then((response) => response.text()),
     release('nextest-rs/nextest', 'cargo-nextest-'),
     release('EmbarkStudios/cargo-deny', ''),
     release('taiki-e/cargo-llvm-cov', 'v'),
     release('LukeMathWalker/cargo-chef', 'v'),
     release('taiki-e/cargo-hack', 'v'),
+    releaseAmongOthers('guppy-rs/guppy', 'cargo-hakari-'),
     releaseAmongOthers('rustsec/rustsec', 'cargo-audit/v'),
     releaseAmongOthers('CycloneDX/cyclonedx-rust-cargo', 'cargo-cyclonedx-'),
     release('EmbarkStudios/cargo-about', ''),
@@ -182,6 +183,7 @@ async function plan(force: 'nothing' | 'browsers' | 'everything'): Promise<Plan>
     LLVM_COV_VERSION: llvmCov,
     CHEF_VERSION: chef,
     HACK_VERSION: hack,
+    HAKARI_VERSION: hakari,
     AUDIT_VERSION: audit,
     CYCLONEDX_VERSION: cyclonedx,
     ABOUT_VERSION: about,
@@ -192,7 +194,9 @@ async function plan(force: 'nothing' | 'browsers' | 'everything'): Promise<Plan>
   };
   const recipe = readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8');
   const toolchain = identify([tools, recipe]);
-  const inputs = identify([rust, recipe]);
+  // The image with Miri is built and published with the one it stands on.
+  const miri = readFileSync(new URL('../miri/Dockerfile', import.meta.url), 'utf8');
+  const inputs = identify([rust, recipe, miri]);
 
   const image = (name: string, base: string, tags: string[], playwright: string): Image => {
     return { name, tags, args: { BASE: base, ...tools }, playwright, toolchain, inputs };

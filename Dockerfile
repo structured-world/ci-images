@@ -33,6 +33,7 @@ ARG DENY_VERSION
 ARG LLVM_COV_VERSION
 ARG CHEF_VERSION
 ARG HACK_VERSION
+ARG HAKARI_VERSION
 ARG AUDIT_VERSION
 ARG CYCLONEDX_VERSION
 ARG ABOUT_VERSION
@@ -57,6 +58,8 @@ RUN mkdir -p /opt/rust/bin; \
             "cargo-chef-$musl/cargo-chef"; \
     fetch "taiki-e/cargo-hack/releases/download/v${HACK_VERSION}/cargo-hack-$musl.tar.gz" \
         | tar -xz -C /opt/rust/bin --no-same-owner cargo-hack; \
+    fetch "guppy-rs/guppy/releases/download/cargo-hakari-${HAKARI_VERSION}/cargo-hakari-${HAKARI_VERSION}-$gnu.tar.gz" \
+        | tar -xz -C /opt/rust/bin --no-same-owner cargo-hakari; \
     fetch "rustsec/rustsec/releases/download/cargo-audit%2Fv${AUDIT_VERSION}/cargo-audit-$gnu-v${AUDIT_VERSION}.tgz" \
         | tar -xz -C /opt/rust/bin --no-same-owner --strip-components=1 \
             "cargo-audit-$gnu-v${AUDIT_VERSION}/cargo-audit"; \

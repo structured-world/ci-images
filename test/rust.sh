@@ -104,6 +104,7 @@ go run main.go
 # The first tools read a project or its lock file, the others a WebAssembly
 # module.
 cargo hack check --each-feature
+cargo hakari --version
 cargo cyclonedx --format json
 [[ -s sample.cdx.json ]]
 cargo about init

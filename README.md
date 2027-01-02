@@ -6,16 +6,17 @@ installing them.
 | Image | Tags | What it has |
 |---|---|---|
 | `ghcr.io/structured-world/rust-ci` | `stable`, and the Rust release, such as `1.101.0` | Ubuntu, stable Rust and the tools below |
+| `ghcr.io/structured-world/rust-ci` | `miri` | The same, with nightly Rust and [Miri](#miri) |
 | `ghcr.io/structured-world/rust-browsers-ci` | `v` and the Playwright release, such as `v1.66.1`; `latest` | The same, with Node, Chromium, Firefox and WebKit of that Playwright release |
 
-Both have:
+All have:
 
 - stable Rust with Clippy, rustfmt and the LLVM tools. It builds for glibc, and
   with `--target x86_64-unknown-linux-musl`, or `aarch64-unknown-linux-musl` on
   arm64, static binaries; there are also the targets `thumbv7em-none-eabihf`
   and `wasm32-unknown-unknown`;
 - cargo-nextest, cargo-deny, cargo-llvm-cov, cargo-chef, cargo-hack,
-  cargo-audit, cargo-cyclonedx and cargo-about;
+  cargo-hakari, cargo-audit, cargo-cyclonedx and cargo-about;
 - wasm-tools, and Binaryen with wasm-opt;
 - sccache, which is [off until a project turns it on](#compiler-cache);
 - the newest [release-plz of our fork](#release-plz);
@@ -62,6 +63,21 @@ ordinary account, `ci`:
           chown -R ci . "$CARGO_HOME"
           runuser -u ci -- env HOME=/home/ci cargo nextest run --workspace
 ```
+
+### Miri
+
+`rust-ci:miri` adds nightly Rust with Miri and the sources of the standard
+library, which is already built for Miri. Stable is still the default, so the
+job names nightly:
+
+```yaml
+    container: ghcr.io/structured-world/rust-ci:miri
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo +nightly miri test
+```
+
+The nightly is the one that was current when the image was built.
 
 ### Compiler cache
 
