@@ -119,6 +119,12 @@ async function release(repository: string, prefix: string): Promise<string> {
   return version;
 }
 
+/** Every version of a package that the npm registry has. */
+async function npmVersions(name: string): Promise<string[]> {
+  const response = await get(`https://registry.npmjs.org/${name}`);
+  return Object.keys(((await response.json()) as { versions: object }).versions);
+}
+
 function inspect(reference: string, format: string): string {
   return execFileSync('docker', ['buildx', 'imagetools', 'inspect', reference, '--format', format], {
     encoding: 'utf8',
@@ -158,7 +164,7 @@ function published(reference: string): Record<string, string> {
 }
 
 async function plan(force: 'nothing' | 'browsers' | 'everything'): Promise<Plan> {
-  const [manifest, nextest, deny, llvmCov, chef, hack, hakari, audit, cyclonedx, about, wasmTools, sccache, protoc, buf, npm] =await Promise.all([
+  const [manifest, nextest, deny, llvmCov, chef, hack, hakari, audit, cyclonedx, about, wasmTools, sccache, protoc, buf, yarn, playwright] = await Promise.all([
     get('https://static.rust-lang.org/dist/channel-rust-stable.toml').then((response) => response.text()),
     release('nextest-rs/nextest', 'cargo-nextest-'),
     release('EmbarkStudios/cargo-deny', ''),
@@ -173,7 +179,8 @@ async function plan(force: 'nothing' | 'browsers' | 'everything'): Promise<Plan>
     release('mozilla/sccache', 'v'),
     release('protocolbuffers/protobuf', 'v'),
     release('bufbuild/buf', 'v'),
-    get('https://registry.npmjs.org/playwright').then((response) => response.json()),
+    npmVersions('@yarnpkg/cli-dist'),
+    npmVersions('playwright'),
   ]);
   const rust = rustVersion(manifest);
   const tools = {
@@ -198,19 +205,23 @@ async function plan(force: 'nothing' | 'browsers' | 'everything'): Promise<Plan>
   const miri = readFileSync(new URL('../miri/Dockerfile', import.meta.url), 'utf8');
   const inputs = identify([rust, recipe, miri]);
 
-  const image = (name: string, base: string, tags: string[], playwright: string): Image => {
-    return { name, tags, args: { BASE: base, ...tools }, playwright, toolchain, inputs };
+  const shared = { toolchain, inputs };
+  const plain: Image = {
+    name: `${REGISTRY}/rust-ci`,
+    tags: ['stable', rust],
+    args: { BASE: UBUNTU, ...tools },
+    playwright: '',
+    ...shared,
   };
-  const releases = latestPatches(Object.keys((npm as { versions: object }).versions), PLAYWRIGHT_MINORS);
-  const plain = image(`${REGISTRY}/rust-ci`, UBUNTU, ['stable', rust], '');
-  const browsers = releases.map((version, place) =>
-    image(
-      `${REGISTRY}/rust-browsers-ci`,
-      `${PLAYWRIGHT}:v${version}`,
-      place === 0 ? [`v${version}`, 'latest'] : [`v${version}`],
-      version,
-    ),
-  );
+  // Another major release may not read the lockfiles of this one.
+  const yarn4 = newestRelease(yarn.filter((version) => version.startsWith('4.')), '');
+  const browsers = latestPatches(playwright, PLAYWRIGHT_MINORS).map((version, place): Image => ({
+    name: `${REGISTRY}/rust-browsers-ci`,
+    tags: place === 0 ? [`v${version}`, 'latest'] : [`v${version}`],
+    args: { BASE: `${PLAYWRIGHT}:v${version}`, YARN_VERSION: yarn4, ...tools },
+    playwright: version,
+    ...shared,
+  }));
   const labels = published(`${plain.name}:${plain.tags[0]}`);
   const rebuildRust = force === 'everything' || labels[INPUTS_LABEL] !== inputs;
   return {

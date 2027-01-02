@@ -7,7 +7,7 @@ installing them.
 |---|---|---|
 | `ghcr.io/structured-world/rust-ci` | `stable`, and the Rust release, such as `1.101.0` | Ubuntu, stable Rust and the tools below |
 | `ghcr.io/structured-world/rust-ci` | `miri` | The same, with nightly Rust and [Miri](#miri) |
-| `ghcr.io/structured-world/rust-browsers-ci` | `v` and the Playwright release, such as `v1.66.1`; `latest` | The same, with Node, Chromium, Firefox and WebKit of that Playwright release |
+| `ghcr.io/structured-world/rust-browsers-ci` | `v` and the Playwright release, such as `v1.66.1`; `latest` | The same, with Node, Yarn 4, Chromium, Firefox and WebKit of that Playwright release |
 
 All have:
 
@@ -54,6 +54,9 @@ jobs:
 
 The browser image has to match the Playwright release the project has locked:
 each release drives its own builds of the browsers.
+
+Its `yarn` is the newest Yarn 4, also for a project whose `packageManager` names
+another 4.x release. Corepack is not there: Node no longer ships it.
 
 A job starts as root. For tests that check permissions, the images have an
 ordinary account, `ci`:
@@ -132,8 +135,8 @@ script, the tag in a Dockerfile.
 
 Nobody has to start them. Every three hours a workflow looks for a new release
 of stable Rust, and when there is one, rebuilds every image with what is
-current at that moment: Rust, Ubuntu and its packages, the tools, release-plz
-and the browsers of Playwright.
+current at that moment: Rust, Ubuntu and its packages, the tools, release-plz,
+Yarn and the browsers of Playwright.
 
 The browser image exists for the newest patch of the last three Playwright
 minor releases. A new Playwright release gets its image within the same three
